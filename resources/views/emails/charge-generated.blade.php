@@ -64,6 +64,38 @@
                         </td>
                     </tr>
 
+                    @if ($charge->items->isNotEmpty())
+                        <tr>
+                            <td style="padding:24px 32px 0;">
+                                <p style="margin:0 0 8px; font-size:14px; font-weight:600; color:#252127;">Resumo por turma</p>
+                                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; font-size:13px;">
+                                    <tr>
+                                        <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#887B8E;">Curso / turma</td>
+                                        <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#887B8E; text-align:right;">Ativos</td>
+                                        <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#887B8E; text-align:right;">Entr. / saídas</td>
+                                        <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#887B8E; text-align:right;">Valor</td>
+                                    </tr>
+                                    @foreach ($report['courses'] as $course)
+                                        @foreach ($course['classes'] as $class)
+                                            <tr>
+                                                <td style="padding:6px 8px 6px 0; border-bottom:1px solid #EBE9EC; color:#252127;">
+                                                    {{ $course['course'] }}<br>
+                                                    <span style="color:#887B8E;">{{ $class['school_class'] }}@if ($class['month_index']) · mês {{ $class['month_index'] }}/{{ $class['duration_months'] }}@endif</span>
+                                                </td>
+                                                <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#252127; text-align:right;">{{ $class['active_count'] }}</td>
+                                                <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#252127; text-align:right;">{{ $class['entries_count'] ?? '—' }} / {{ $class['exits_count'] ?? '—' }}</td>
+                                                <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#252127; text-align:right; white-space:nowrap;">{{ \App\Services\Billing\Money::format($class['amount_cents']) }}</td>
+                                            </tr>
+                                        @endforeach
+                                    @endforeach
+                                </table>
+                                <p style="margin:12px 0 0; font-size:13px; line-height:20px; color:#4F4653;">
+                                    O detalhe por aluno (valor por aluno, parcela, acerto e saldo) está no relatório em PDF anexado.
+                                </p>
+                            </td>
+                        </tr>
+                    @endif
+
                     @if ($charge->boleto_url)
                         <tr>
                             <td align="center" style="padding:32px 32px 24px;">

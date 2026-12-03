@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Form, Head, Link, usePage } from '@inertiajs/vue3';
+import { FileDown } from 'lucide-vue-next';
 import { computed } from 'vue';
 import ChargeController from '@/actions/App/Http/Controllers/ChargeController';
 import Heading from '@/components/Heading.vue';
@@ -282,7 +283,15 @@ const canEdit = computed(() => canEditOrCancel.value && !isHeld.value);
                             </td>
                             <td class="p-2">{{ item.active_count }}</td>
                             <td class="p-2">{{ item.entries_count }}</td>
-                            <td class="p-2">{{ item.exits_count }}</td>
+                            <td class="p-2">
+                                {{ item.exits_count }}
+                                <div
+                                    v-if="item.on_hold_exits_count"
+                                    class="text-xs text-muted-foreground"
+                                >
+                                    {{ item.on_hold_exits_count }} trancado(s)
+                                </div>
+                            </td>
                             <td class="p-2 text-right">
                                 {{ formatCurrency(item.installment_amount) }}
                             </td>
@@ -296,6 +305,15 @@ const canEdit = computed(() => canEditOrCancel.value && !isHeld.value);
                     </tbody>
                 </table>
             </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+            <Button as-child variant="outline">
+                <a :href="ChargeController.report.url(charge)">
+                    <FileDown />
+                    Baixar relatório (PDF)
+                </a>
+            </Button>
         </div>
 
         <div v-if="canManage && !isHeld" class="flex flex-wrap gap-2">

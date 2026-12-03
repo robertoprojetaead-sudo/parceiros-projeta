@@ -16,6 +16,9 @@ use Throwable;
  * não pode derrubar a resposta ao usuário — só é logada, mesmo espírito de
  * AsaasClient::send(). O booleano de retorno existe para o reenvio manual
  * poder mostrar sucesso/erro ao usuário; os disparos automáticos o ignoram.
+ *
+ * Fase 2: o e-mail leva o relatório em PDF; `report_sent_at` registra o
+ * envio, e o fechamento automático avisa o Financeiro quando ficou vazio.
  */
 class ChargeNotifier
 {
@@ -27,6 +30,8 @@ class ChargeNotifier
 
         try {
             Mail::to($email)->send(new ChargeGeneratedMail($charge));
+
+            $charge->forceFill(['report_sent_at' => now()])->save();
 
             return true;
         } catch (Throwable $exception) {

@@ -1,5 +1,16 @@
 <?php
 
+use App\Enums\EnrollmentStatus;
+use App\Models\BillingModality;
+use App\Models\Course;
+use App\Models\Partner;
+use App\Models\SchoolClass;
+use App\Services\Billing\EnrollmentStatusChanger;
+use App\Services\Billing\Money;
+use Illuminate\Http\Client\Request as ClientRequest;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use App\Models\Charge;
 use App\Models\Enrollment;
 use App\Models\User;
@@ -83,4 +94,90 @@ function paidMonthlyChargeCovering(array $enrollments, ?string $amountPerStudent
     }
 
     return $charge;
+}
+
+/*
+| Cobrança mensal (Fases 1 e 2): Asaas simulado, cursos, matrículas com
+| histórico de status e fechamento da competência.
+*/
+
+function fakeAsaasForBilling(): void
+{
+    Http::fake(function (ClientRequest $request) {
+        if (str_contains($request->url(), '/notifications')) {
+            return $request->method() === 'GET'
+                ? Http::response(['data' => []])
+                : Http::response(['id' => 'not_1', 'enabled' => false]);
+        }
+
+        if (str_contains($request->url(), '/customers')) {
+            return Http::response(['id' => 'cus_123']);
+        }
+
+        if ($request->method() === 'DELETE') {
+            return Http::response(['deleted' => true]);
+        }
+
+        if ($GLOBALS['asaasPaymentsFail'] ?? false) {
+            return Http::response(['errors' => [['description' => 'Indisponível']]], 500);
+        }
+
+        return Http::response([
+            'id' => 'pay_'.uniqid(),
+            'status' => 'PENDING',
+            'invoiceUrl' => 'https://sandbox.asaas.com/i/pay',
+        ]);
+    });
+}
+
+function monthlyCourse(Partner $partner, float $value = 2500, float $percentage = 10): Course
+{
+    return Course::factory()->create([
+        'partner_id' => $partner->id,
+        'billing_modality_id' => BillingModality::factory()->monthly(),
+        'total_value' => $value,
+        'certification_percentage' => $percentage,
+    ]);
+}
+
+function enroll(SchoolClass $schoolClass, string $date, EnrollmentStatus $status = EnrollmentStatus::Active): Enrollment
+{
+    $enrollment = Enrollment::factory()->create([
+        'school_class_id' => $schoolClass->id,
+        'enrollment_date' => $date,
+        'status' => $status,
+    ]);
+
+    app(EnrollmentStatusChanger::class)->recordInitial($enrollment);
+
+    return $enrollment;
+}
+
+function changeStatus(Enrollment $enrollment, EnrollmentStatus $status, string $effectiveDate): void
+{
+    app(EnrollmentStatusChanger::class)->change($enrollment->fresh(), $status, Carbon::parse($effectiveDate), null, 'teste');
+}
+
+/** Roda o fechamento automático da competência $month (Y-m). */
+function closeCompetence(string $month): void
+{
+    Carbon::setTestNow(Carbon::parse($month.'-01')->addMonthNoOverflow()->setTime(2, 0));
+    test()->artisan('charges:close-monthly-competencies')->assertSuccessful();
+}
+
+function consolidatedCharge(Partner $partner, string $month): ?Charge
+{
+    return Charge::query()
+        ->where('partner_id', $partner->id)
+        ->whereNull('school_class_id')
+        ->whereDate('reference_month', $month.'-01')
+        ->first();
+}
+
+function paidByEnrollment(Enrollment $enrollment): int
+{
+    return DB::table('charge_enrollment')
+        ->where('enrollment_id', $enrollment->id)
+        ->pluck('amount')
+        ->sum(fn ($amount) => Money::decimalToFractions((string) $amount));
 }

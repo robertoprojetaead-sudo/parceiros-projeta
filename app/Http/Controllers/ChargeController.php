@@ -26,8 +26,10 @@ use App\Services\Charges\AsaasDescription;
 use App\Services\Charges\AsaasCustomerResolver;
 use App\Services\Charges\ChargeNotifier;
 use App\Services\Charges\MonthlyChargeGenerator;
+use App\Services\Reports\ChargeReportPdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -245,6 +247,19 @@ class ChargeController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Boleto confirmado e enviado ao Asaas.']);
 
         return back();
+    }
+
+    /**
+     * Relatório em PDF da cobrança (o mesmo anexado ao e-mail do boleto).
+     */
+    public function report(Charge $charge, ChargeReportPdf $pdf): HttpResponse
+    {
+        $this->authorize('view', $charge);
+
+        return response($pdf->render($charge), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="'.$pdf->filename($charge).'"',
+        ]);
     }
 
     /**
