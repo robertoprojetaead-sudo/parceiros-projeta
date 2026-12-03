@@ -78,8 +78,10 @@ final class Money
      * pelo método do maior resto, garantindo que a soma das partes seja exatamente $total.
      * Empates no resto vão para a chave menor (determinístico).
      *
-     * @param  array<int|string,int>  $weights
-     * @return array<int|string,int>
+     * @template TKey of array-key
+     *
+     * @param  array<TKey, int>  $weights
+     * @return array<TKey, int>
      */
     public static function allocate(int $total, array $weights): array
     {

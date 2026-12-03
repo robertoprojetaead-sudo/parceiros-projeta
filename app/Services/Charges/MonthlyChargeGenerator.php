@@ -251,9 +251,10 @@ class MonthlyChargeGenerator
         $monthEnd = $referenceMonth->copy()->endOfMonth();
         $previousMonthEnd = $referenceMonth->copy()->subMonthNoOverflow()->endOfMonth();
 
-        $activeIds = $schoolClass->enrollments
+        $activeIds = array_values($schoolClass->enrollments
             ->filter(fn (Enrollment $enrollment) => EnrollmentStatusTimeline::isBillableOn($enrollment, $monthEnd))
-            ->pluck('id')->sort()->values()->all();
+            ->map(fn (Enrollment $enrollment): int => $enrollment->id)
+            ->sort()->all());
 
         $previousActiveIds = $monthIndex !== 1
             ? $schoolClass->enrollments

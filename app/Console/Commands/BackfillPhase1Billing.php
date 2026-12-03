@@ -126,7 +126,7 @@ class BackfillPhase1Billing extends Command
 
         foreach ($charges as $charge) {
             $schoolClass = $charge->schoolClass;
-            $duration = $schoolClass?->duration_months;
+            $duration = $schoolClass->duration_months;
             $courseValue = (float) $charge->course?->total_value;
             $monthEnd = Carbon::parse($charge->reference_month)->endOfMonth();
 
@@ -134,15 +134,15 @@ class BackfillPhase1Billing extends Command
                 ? (int) round((float) $charge->base_value * $duration / $courseValue)
                 : null;
 
-            $candidates = $schoolClass?->enrollments
+            $candidates = $schoolClass->enrollments
                 ->filter(fn (Enrollment $enrollment) => $enrollment->enrollment_date->lte($monthEnd))
                 ->filter(fn (Enrollment $enrollment) => in_array($enrollment->status, [EnrollmentStatus::Active, EnrollmentStatus::Graduating], true))
-                ->pluck('id')->sort()->values()->all() ?? [];
+                ->pluck('id')->sort()->values()->all();
 
             $matches = $expected !== null && $expected === count($candidates);
 
             $rows[] = [
-                $schoolClass?->name ?? '—',
+                $schoolClass->name,
                 $charge->reference_month->format('m/Y'),
                 'R$ '.number_format((float) $charge->charged_value, 2, ',', '.'),
                 $expected ?? '?',

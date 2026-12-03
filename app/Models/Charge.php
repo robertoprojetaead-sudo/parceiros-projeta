@@ -80,7 +80,7 @@ class Charge extends Model
             return 'competência '.$this->reference_month->format('m/Y');
         }
 
-        return $this->course?->name ?? 'Cobrança #'.$this->id;
+        return $this->course_id !== null ? $this->course->name : 'Cobrança #'.$this->id;
     }
 
     /**
