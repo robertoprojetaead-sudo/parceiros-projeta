@@ -3,12 +3,16 @@
 namespace App\Http\Controllers;
 
 use App\Enums\CertificateStatus;
+use App\Enums\ChargeType;
 use App\Enums\SchoolClassStatus;
 use App\Http\Requests\StoreSchoolClassRequest;
 use App\Http\Requests\UpdateSchoolClassRequest;
+use App\Models\ChargeItem;
 use App\Models\Course;
+use App\Models\Enrollment;
 use App\Models\SchoolClass;
 use App\Models\Student;
+use App\Services\Billing\EnrollmentBalance;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -59,7 +63,7 @@ class SchoolClassController extends Controller
         ]);
     }
 
-    public function show(SchoolClass $schoolClass): Response
+    public function show(SchoolClass $schoolClass, EnrollmentBalance $balance): Response
     {
         $schoolClass->load([
             'course.partner',
@@ -71,9 +75,23 @@ class SchoolClassController extends Controller
             'enrollments.groupCharges.enrollments.student',
         ]);
 
+        $isMonthly = $schoolClass->course->billingModality->charge_type === ChargeType::Monthly;
+
         return Inertia::render('school-classes/Show', [
             'schoolClass' => $schoolClass,
             'readyToComplete' => $schoolClass->isReadyToComplete(),
+            // Linhas da turma nos boletos mensais consolidados da instituição.
+            'monthlyItems' => ChargeItem::query()
+                ->with('charge:id,reference_month,asaas_status,charged_value,due_date,boleto_url,held_at,released_at')
+                ->where('school_class_id', $schoolClass->id)
+                ->orderByDesc('id')
+                ->get(),
+            // Trava do certificado mensal: só quem tem o saldo zerado.
+            'paidUpEnrollmentIds' => $isMonthly
+                ? $schoolClass->enrollments
+                    ->filter(fn (Enrollment $enrollment) => $balance->isPaidUp($enrollment))
+                    ->pluck('id')->values()
+                : [],
             'studentOptions' => Student::query()->orderBy('full_name')->get(['id', 'full_name']),
             'courses' => Course::query()->orderBy('name')->get(['id', 'name']),
         ]);

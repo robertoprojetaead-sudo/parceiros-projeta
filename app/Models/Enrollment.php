@@ -93,6 +93,15 @@ class Enrollment extends Model
      */
     public function groupCharges(): BelongsToMany
     {
-        return $this->belongsToMany(Charge::class, 'charge_enrollment');
+        return $this->belongsToMany(Charge::class, 'charge_enrollment')
+            ->withPivot('charge_item_id', 'amount', 'settlement_amount');
+    }
+
+    /**
+     * @return HasMany<EnrollmentStatusHistory, $this>
+     */
+    public function statusHistories(): HasMany
+    {
+        return $this->hasMany(EnrollmentStatusHistory::class);
     }
 }

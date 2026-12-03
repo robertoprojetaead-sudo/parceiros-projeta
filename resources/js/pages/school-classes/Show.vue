@@ -61,7 +61,12 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table';
-import { formatCurrency, formatDate, formatMonthYear } from '@/lib/utils';
+import {
+    formatCurrency,
+    formatDate,
+    formatMonthYear,
+    todayInputValue,
+} from '@/lib/utils';
 import { edit as editCertificate } from '@/routes/certificates';
 import { edit as editCharge } from '@/routes/charges';
 import { index } from '@/routes/classes';
@@ -69,6 +74,7 @@ import type {
     CertificateStatus,
     Charge,
     ChargeAsaasStatus,
+    ChargeItem,
     CourseOption,
     Enrollment,
     EnrollmentStatus,
@@ -81,6 +87,8 @@ const props = defineProps<{
     readyToComplete: boolean;
     studentOptions: Pick<Student, 'id' | 'full_name'>[];
     courses: CourseOption[];
+    monthlyItems: ChargeItem[];
+    paidUpEnrollmentIds: number[];
 }>();
 
 defineOptions({
@@ -181,16 +189,29 @@ function latestSingleCharge(enrollment: Enrollment): Charge | undefined {
         .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
 }
 
+/**
+ * Competências da turma: as cobranças antigas por turma e, a partir da Fase
+ * 1, a linha da turma em cada boleto mensal único da instituição (o valor
+ * mostrado é a parte desta turma no boleto).
+ */
 const monthlyCharges = computed<Charge[]>(() =>
-    [...(props.schoolClass.charges ?? [])]
-        .filter((charge) => charge.type === 'monthly')
-        .sort((a, b) =>
-            (b.reference_month ?? '').localeCompare(a.reference_month ?? ''),
+    [
+        ...(props.schoolClass.charges ?? []).filter(
+            (charge) => charge.type === 'monthly',
         ),
-);
-
-const latestMonthlyCharge = computed<Charge | undefined>(
-    () => monthlyCharges.value[0],
+        ...props.monthlyItems
+            .filter((item) => item.charge)
+            .map(
+                (item) =>
+                    ({
+                        ...item.charge,
+                        charged_value: item.amount,
+                        type: 'monthly',
+                    }) as Charge,
+            ),
+    ].sort((a, b) =>
+        (b.reference_month ?? '').localeCompare(a.reference_month ?? ''),
+    ),
 );
 
 function hasOpenSingleCharge(enrollment: Enrollment): boolean {
@@ -213,7 +234,7 @@ function isCertificateEligible(enrollment: Enrollment): boolean {
         canManageCertificates.value &&
         !enrollment.certificate &&
         (isMonthly.value
-            ? latestMonthlyCharge.value?.asaas_status === 'paid'
+            ? props.paidUpEnrollmentIds.includes(enrollment.id)
             : latestSingleCharge(enrollment)?.asaas_status === 'paid')
     );
 }
@@ -310,6 +331,8 @@ const bulkChargeProcessing = ref(false);
 const bulkCertificateProcessing = ref(false);
 const bulkStatusProcessing = ref(false);
 const bulkStatusValue = ref<EnrollmentStatus | ''>('');
+const bulkStatusDate = ref(todayInputValue());
+const bulkStatusReason = ref('');
 
 function chargeSelectionIssue(): string | null {
     const notGraduating = selectedEnrollments.value.some(
@@ -402,6 +425,8 @@ function submitBulkStatus() {
                 (enrollment) => enrollment.id,
             ),
             status: bulkStatusValue.value,
+            status_effective_date: bulkStatusDate.value || null,
+            status_reason: bulkStatusReason.value || null,
         },
         {
             preserveScroll: true,
@@ -409,6 +434,7 @@ function submitBulkStatus() {
                 selectedIds.value = new Set();
                 bulkStatusOpen.value = false;
                 bulkStatusValue.value = '';
+                bulkStatusReason.value = '';
             },
             onFinish: () => {
                 bulkStatusProcessing.value = false;
@@ -1151,9 +1177,11 @@ function submitBulkStatus() {
                             <DialogHeader>
                                 <DialogTitle>Fechar competência</DialogTitle>
                                 <DialogDescription>
-                                    Escolha o mês a fechar. Não é possível
-                                    fechar a mesma competência duas vezes para
-                                    esta turma.
+                                    Escolha o mês a fechar. O boleto é único por
+                                    instituição: fecha a competência de todas as
+                                    turmas mensais desta instituição de uma vez,
+                                    e não é possível fechar a mesma competência
+                                    duas vezes.
                                 </DialogDescription>
                             </DialogHeader>
                             <Form
@@ -1470,6 +1498,26 @@ function submitBulkStatus() {
                             <SelectItem value="on_hold">Trancada</SelectItem>
                         </SelectContent>
                     </Select>
+                </div>
+                <div class="grid gap-2">
+                    <Label for="bulk-status-date">Data efetiva</Label>
+                    <Input
+                        id="bulk-status-date"
+                        v-model="bulkStatusDate"
+                        type="date"
+                    />
+                    <p class="text-xs text-muted-foreground">
+                        Usada na cobrança mensal: quem sai no mês já não entra
+                        no boleto daquele mês.
+                    </p>
+                </div>
+                <div class="grid gap-2">
+                    <Label for="bulk-status-reason">Motivo</Label>
+                    <Input
+                        id="bulk-status-reason"
+                        v-model="bulkStatusReason"
+                        placeholder="Opcional, fica no histórico da matrícula"
+                    />
                 </div>
                 <ul class="list-inside list-disc text-sm">
                     <li

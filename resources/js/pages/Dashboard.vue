@@ -3,6 +3,7 @@ import { Form, Head, Link, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import PartnerController from '@/actions/App/Http/Controllers/PartnerController';
 import SchoolClassController from '@/actions/App/Http/Controllers/SchoolClassController';
+import HeldChargesAlert from '@/components/charges/HeldChargesAlert.vue';
 import Heading from '@/components/Heading.vue';
 import PartnerFields from '@/components/partners/PartnerFields.vue';
 import QuickSetupSheet from '@/components/quick-setup/QuickSetupSheet.vue';
@@ -33,6 +34,7 @@ import { index as classesIndex } from '@/routes/classes';
 import { index as partnersIndex } from '@/routes/partners';
 import type {
     BillingModality,
+    Charge,
     CourseOption,
     CourseType,
     Partner,
@@ -57,6 +59,7 @@ defineProps<{
     courseTypes: CourseType[];
     billingModalities: BillingModality[];
     segments: Segment[];
+    heldCharges: Charge[];
 }>();
 
 defineOptions({
@@ -111,6 +114,8 @@ const quickSetupOpen = ref(false);
             />
             <Button @click="quickSetupOpen = true">Cadastro rápido</Button>
         </div>
+
+        <HeldChargesAlert :charges="heldCharges" />
 
         <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Card>

@@ -73,11 +73,17 @@ const canManage = computed(() =>
     page.props.auth.permissions.includes('charges.manage'),
 );
 
+const isHeld = computed(
+    () => !!props.charge.held_at && !props.charge.released_at,
+);
+
 const canEditOrCancel = computed(
     () =>
         canManage.value &&
         ['pending', 'overdue'].includes(props.charge.asaas_status),
 );
+
+const canEdit = computed(() => canEditOrCancel.value && !isHeld.value);
 </script>
 
 <template>
@@ -89,11 +95,73 @@ const canEditOrCancel = computed(
         >
             <Heading
                 :title="charge.partner?.name ?? 'Cobrança'"
-                :description="charge.course?.name"
+                :description="
+                    charge.course?.name ??
+                    (charge.items?.length
+                        ? `Boleto único da competência · ${charge.items.length} turma(s)`
+                        : undefined)
+                "
             />
             <Badge :variant="statusVariants[charge.asaas_status]">
                 {{ statusLabels[charge.asaas_status] }}
             </Badge>
+        </div>
+
+        <div
+            v-if="isHeld"
+            class="flex flex-col gap-3 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-950/60 dark:text-red-100"
+        >
+            <div class="font-semibold uppercase">Alerta: confirmar boleto</div>
+            <p>
+                Este boleto foi retido e ainda não foi enviado ao Asaas nem ao
+                parceiro. Confira os valores antes de confirmar.
+            </p>
+            <ul class="list-disc pl-5">
+                <li v-for="reason in charge.hold_reasons ?? []" :key="reason">
+                    {{ reason }}
+                </li>
+            </ul>
+            <div class="grid max-w-md grid-cols-3 gap-2">
+                <span></span>
+                <span class="font-medium">Mês anterior</span>
+                <span class="font-medium">Este mês</span>
+                <span>Valor</span>
+                <span>{{
+                    charge.previous_charged_value
+                        ? formatCurrency(charge.previous_charged_value)
+                        : '—'
+                }}</span>
+                <span>{{ formatCurrency(charge.charged_value) }}</span>
+                <span>Alunos ativos</span>
+                <span>{{ charge.previous_active_count ?? '—' }}</span>
+                <span>{{ charge.active_count ?? '—' }}</span>
+            </div>
+            <div v-if="canManage" class="flex flex-wrap gap-2">
+                <Form
+                    v-if="Number(charge.charged_value) > 0"
+                    v-bind="ChargeController.release.form(charge)"
+                    v-slot="{ processing }"
+                >
+                    <Button type="submit" :disabled="processing">
+                        <Spinner v-if="processing" />
+                        Confirmar e enviar boleto
+                    </Button>
+                </Form>
+                <span v-else class="self-center">
+                    Valor zerado: não há boleto a enviar. Cancele a cobrança se
+                    estiver correto.
+                </span>
+            </div>
+        </div>
+
+        <div
+            v-else-if="charge.released_at"
+            class="text-sm text-muted-foreground"
+        >
+            Boleto retido e confirmado em {{ formatDate(charge.released_at) }}
+            <template v-if="charge.released_by">
+                por {{ charge.released_by.name }}</template
+            >.
         </div>
 
         <div class="grid max-w-md gap-3 rounded-lg border p-4 text-sm">
@@ -144,7 +212,73 @@ const canEditOrCancel = computed(
             </div>
         </div>
 
-        <div v-if="canManage" class="flex flex-wrap gap-2">
+        <div
+            v-if="charge.items && charge.items.length > 0"
+            class="border-t pt-6"
+        >
+            <Heading
+                variant="small"
+                title="Turmas neste boleto"
+                description="Memória do cálculo: parcela = valor por aluno ÷ duração × ativos no fechamento; acerto = valor total do aluno menos o já cobrado."
+            />
+            <div class="mt-4 overflow-x-auto rounded-lg border">
+                <table class="w-full text-sm">
+                    <thead class="bg-muted/50 text-left">
+                        <tr>
+                            <th class="p-2 font-medium">Turma</th>
+                            <th class="p-2 font-medium">Mês</th>
+                            <th class="p-2 font-medium">Ativos</th>
+                            <th class="p-2 font-medium">Entradas</th>
+                            <th class="p-2 font-medium">Saídas</th>
+                            <th class="p-2 text-right font-medium">Parcela</th>
+                            <th class="p-2 text-right font-medium">
+                                Acerto final
+                            </th>
+                            <th class="p-2 text-right font-medium">Total</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr
+                            v-for="item in charge.items"
+                            :key="item.id"
+                            class="border-t"
+                        >
+                            <td class="p-2">
+                                {{ item.school_class?.name ?? '—' }}
+                                <div class="text-xs text-muted-foreground">
+                                    {{ item.course?.name }}
+                                </div>
+                            </td>
+                            <td class="p-2">
+                                {{ item.month_index }}/{{
+                                    item.duration_months
+                                }}
+                                <Badge
+                                    v-if="item.is_final"
+                                    variant="secondary"
+                                    class="ml-1"
+                                    >último</Badge
+                                >
+                            </td>
+                            <td class="p-2">{{ item.active_count }}</td>
+                            <td class="p-2">{{ item.entries_count }}</td>
+                            <td class="p-2">{{ item.exits_count }}</td>
+                            <td class="p-2 text-right">
+                                {{ formatCurrency(item.installment_amount) }}
+                            </td>
+                            <td class="p-2 text-right">
+                                {{ formatCurrency(item.settlement_amount) }}
+                            </td>
+                            <td class="p-2 text-right font-medium">
+                                {{ formatCurrency(item.amount) }}
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div v-if="canManage && !isHeld" class="flex flex-wrap gap-2">
             <Form
                 v-bind="ChargeController.refreshStatus.form(charge)"
                 v-slot="{ processing }"
@@ -165,7 +299,7 @@ const canEditOrCancel = computed(
             </Form>
         </div>
 
-        <div v-if="canEditOrCancel" class="max-w-md border-t pt-6">
+        <div v-if="canEdit" class="max-w-md border-t pt-6">
             <Heading
                 variant="small"
                 title="Editar cobrança"
@@ -213,7 +347,11 @@ const canEditOrCancel = computed(
             <Heading
                 variant="small"
                 title="Cancelar cobrança"
-                description="Cancela a cobrança no Asaas. Não é possível desfazer."
+                :description="
+                    isHeld
+                        ? 'O boleto retido ainda não foi enviado ao Asaas; cancelar descarta esta competência para que possa ser gerada de novo.'
+                        : 'Cancela a cobrança no Asaas. Não é possível desfazer.'
+                "
             />
             <Dialog>
                 <DialogTrigger as-child>

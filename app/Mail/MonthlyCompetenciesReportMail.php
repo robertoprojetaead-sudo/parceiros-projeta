@@ -23,12 +23,14 @@ class MonthlyCompetenciesReportMail extends Mailable
      * @param  array<int, array{partner: string, schoolClass: string, value: string}>  $closed
      * @param  array<int, array{partner: string, schoolClass: string}>  $skipped
      * @param  array<int, array{partner: string, schoolClass: string, reason: string}>  $failed
+     * @param  array<int, array{partner: string, schoolClass: string, value: string, reason: string}>  $held
      */
     public function __construct(
         public readonly CarbonInterface $referenceMonth,
         public readonly array $closed,
         public readonly array $skipped,
         public readonly array $failed,
+        public readonly array $held = [],
     ) {}
 
     public function envelope(): Envelope
@@ -47,6 +49,7 @@ class MonthlyCompetenciesReportMail extends Mailable
                 'closed' => $this->closed,
                 'skipped' => $this->skipped,
                 'failed' => $this->failed,
+                'held' => $this->held,
                 'chargesUrl' => route('charges.index'),
             ],
         );

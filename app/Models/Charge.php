@@ -6,6 +6,7 @@ use App\Enums\ChargeAsaasStatus;
 use App\Enums\ChargeType;
 use Database\Factories\ChargeFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -21,7 +22,7 @@ use Illuminate\Support\Carbon;
  *
  * @property int $id
  * @property int $partner_id
- * @property int $course_id
+ * @property int|null $course_id
  * @property int|null $school_class_id
  * @property int|null $enrollment_id
  * @property ChargeType $type
@@ -29,15 +30,23 @@ use Illuminate\Support\Carbon;
  * @property string $base_value
  * @property string $applied_percentage
  * @property string $charged_value
+ * @property int|null $active_count
+ * @property string $settlement_amount
+ * @property string|null $previous_charged_value
+ * @property int|null $previous_active_count
  * @property Carbon|null $due_date
  * @property string|null $asaas_charge_id
  * @property string|null $boleto_url
  * @property ChargeAsaasStatus $asaas_status
+ * @property Carbon|null $held_at
+ * @property array<int, string>|null $hold_reasons
+ * @property Carbon|null $released_at
+ * @property int|null $released_by
  * @property int|null $created_by
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
-#[Fillable(['partner_id', 'course_id', 'school_class_id', 'enrollment_id', 'type', 'reference_month', 'base_value', 'applied_percentage', 'charged_value', 'due_date', 'asaas_charge_id', 'boleto_url', 'asaas_status', 'created_by'])]
+#[Fillable(['partner_id', 'course_id', 'school_class_id', 'enrollment_id', 'type', 'reference_month', 'base_value', 'applied_percentage', 'charged_value', 'due_date', 'asaas_charge_id', 'boleto_url', 'asaas_status', 'created_by', 'active_count', 'settlement_amount', 'previous_charged_value', 'previous_active_count', 'held_at', 'hold_reasons', 'released_at', 'released_by'])]
 class Charge extends Model
 {
     /** @use HasFactory<ChargeFactory> */
@@ -53,7 +62,65 @@ class Charge extends Model
             'charged_value' => 'decimal:2',
             'due_date' => 'date',
             'asaas_status' => ChargeAsaasStatus::class,
+            'settlement_amount' => 'decimal:2',
+            'previous_charged_value' => 'decimal:2',
+            'held_at' => 'datetime',
+            'hold_reasons' => 'array',
+            'released_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Nome curto da cobrança para e-mails e telas: o curso, ou a competência
+     * quando é o boleto mensal consolidado da instituição (vários cursos).
+     */
+    public function label(): string
+    {
+        if ($this->school_class_id === null && $this->type === ChargeType::Monthly && $this->reference_month) {
+            return 'competência '.$this->reference_month->format('m/Y');
+        }
+
+        return $this->course?->name ?? 'Cobrança #'.$this->id;
+    }
+
+    /**
+     * Boleto mensal calculado mas retido (ainda não enviado ao Asaas),
+     * aguardando alguém confirmar — ver App\Services\Charges\ChargeHoldPolicy.
+     */
+    public function isAwaitingRelease(): bool
+    {
+        return $this->held_at !== null
+            && $this->released_at === null
+            && $this->asaas_status !== ChargeAsaasStatus::Cancelled;
+    }
+
+    /**
+     * @param  Builder<Charge>  $query
+     * @return Builder<Charge>
+     */
+    public function scopeAwaitingRelease(Builder $query): Builder
+    {
+        return $query->whereNotNull('held_at')
+            ->whereNull('released_at')
+            ->where('asaas_status', '!=', ChargeAsaasStatus::Cancelled);
+    }
+
+    /**
+     * Linhas por turma do boleto mensal consolidado.
+     *
+     * @return HasMany<ChargeItem, $this>
+     */
+    public function items(): HasMany
+    {
+        return $this->hasMany(ChargeItem::class);
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function releasedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'released_by');
     }
 
     /**
@@ -105,7 +172,8 @@ class Charge extends Model
      */
     public function enrollments(): BelongsToMany
     {
-        return $this->belongsToMany(Enrollment::class, 'charge_enrollment');
+        return $this->belongsToMany(Enrollment::class, 'charge_enrollment')
+            ->withPivot('charge_item_id', 'amount', 'settlement_amount');
     }
 
     /**

@@ -4,6 +4,7 @@ import { Eye, Pencil, Send } from '@lucide/vue';
 import { computed, ref } from 'vue';
 import ChargeController from '@/actions/App/Http/Controllers/ChargeController';
 import ActionTooltip from '@/components/ActionTooltip.vue';
+import HeldChargesAlert from '@/components/charges/HeldChargesAlert.vue';
 import Heading from '@/components/Heading.vue';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -42,6 +43,7 @@ const props = defineProps<{
         asaas_status: string | null;
     };
     partners: PartnerOption[];
+    heldCharges: Charge[];
 }>();
 
 defineOptions({
@@ -108,6 +110,8 @@ function paginationLabel(label: string): string {
             title="Cobranças"
             description="Cobranças geradas no Asaas a partir de certificados emitidos e fechamentos de competência."
         />
+
+        <HeldChargesAlert :charges="heldCharges" />
 
         <form
             class="flex flex-col gap-2 sm:flex-row sm:items-center"

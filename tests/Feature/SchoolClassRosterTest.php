@@ -140,7 +140,7 @@ test('requesting a certificate from the school class page returns to that page',
     $course = Course::factory()->create(['billing_modality_id' => BillingModality::factory()->monthly()]);
     $schoolClass = SchoolClass::factory()->create(['course_id' => $course->id]);
     $enrollment = Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
-    Charge::factory()->monthly()->paid()->create(['school_class_id' => $schoolClass->id]);
+    paidMonthlyChargeCovering([$enrollment]);
 
     $this->actingAs($user)
         ->from(route('classes.show', $schoolClass))
@@ -232,13 +232,13 @@ test('bulk certificate request skips enrollments without a paid charge or that a
     $this->assertDatabaseMissing('certificates', ['enrollment_id' => $unpaid->id]);
 });
 
-test('bulk certificate request works for monthly-modality enrollments once the most recent competência is paid', function () {
+test('bulk certificate request works for monthly-modality enrollments once their full value is paid', function () {
     $user = userWithRole('Operacional');
     $course = Course::factory()->create(['billing_modality_id' => BillingModality::factory()->monthly()]);
     $schoolClass = SchoolClass::factory()->create(['course_id' => $course->id]);
     $enrollmentA = Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
     $enrollmentB = Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
-    Charge::factory()->monthly()->paid()->create(['school_class_id' => $schoolClass->id]);
+    paidMonthlyChargeCovering([$enrollmentA, $enrollmentB]);
 
     $this->actingAs($user)
         ->post(route('certificates.store-bulk'), [

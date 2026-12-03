@@ -24,7 +24,7 @@ class ChargeGeneratedMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: "Nova cobrança — {$this->charge->course->name}",
+            subject: "Nova cobrança — {$this->charge->label()}",
         );
     }
 

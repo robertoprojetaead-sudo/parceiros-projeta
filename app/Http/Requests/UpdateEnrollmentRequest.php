@@ -18,6 +18,9 @@ class UpdateEnrollmentRequest extends FormRequest
         /** @var Enrollment $enrollment */
         $enrollment = $this->route('enrollment');
 
-        return $this->enrollmentRules($enrollment->id);
+        return [
+            ...$this->enrollmentRules($enrollment->id),
+            ...$this->statusChangeRules(),
+        ];
     }
 }

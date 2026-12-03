@@ -67,4 +67,14 @@ return [
         'boleto_fee' => env('ASAAS_BOLETO_VALUE', 1.99),
     ],
 
+    // Retenção do boleto mensal consolidado (ver App\Services\Charges\ChargeHoldPolicy):
+    // o boleto fica retido, sem ir ao Asaas, se variar pelo menos
+    // `hold_variation_percent` em relação ao mês anterior E a quantidade de
+    // alunos ativos mudar pelo menos `hold_min_student_difference`, ou se
+    // sair zerado. Alguém do Financeiro confirma no painel e aí ele sai.
+    'billing' => [
+        'hold_variation_percent' => env('BILLING_HOLD_VARIATION_PERCENT', 30),
+        'hold_min_student_difference' => env('BILLING_HOLD_MIN_STUDENT_DIFFERENCE', 3),
+    ],
+
 ];

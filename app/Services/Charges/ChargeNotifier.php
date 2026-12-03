@@ -21,7 +21,7 @@ class ChargeNotifier
 {
     public function notifyPartner(Charge $charge): bool
     {
-        $charge->loadMissing('partner', 'course', 'schoolClass');
+        $charge->loadMissing('partner', 'course', 'schoolClass', 'items');
         $partner = $charge->partner;
         $email = $partner->notify_email ?: $partner->email;
 

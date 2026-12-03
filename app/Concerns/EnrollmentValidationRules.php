@@ -46,4 +46,19 @@ trait EnrollmentValidationRules
             'status' => ['required', new Enum(EnrollmentStatus::class)],
         ];
     }
+
+    /**
+     * Data efetiva e motivo de uma mudança de status — gravados no histórico
+     * da matrícula. A data vale para a cobrança mensal (quem estava ativo no
+     * fechamento da competência); sem data, vale hoje.
+     *
+     * @return array<string, array<int, mixed>>
+     */
+    protected function statusChangeRules(): array
+    {
+        return [
+            'status_effective_date' => ['nullable', 'date'],
+            'status_reason' => ['nullable', 'string', 'max:1000'],
+        ];
+    }
 }

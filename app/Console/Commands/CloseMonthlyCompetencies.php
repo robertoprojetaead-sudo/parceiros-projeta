@@ -5,20 +5,23 @@ namespace App\Console\Commands;
 use App\Enums\ChargeType;
 use App\Enums\SchoolClassStatus;
 use App\Exceptions\AsaasApiException;
-use App\Exceptions\MissingSchoolClassDurationException;
 use App\Exceptions\MonthlyChargeAlreadyClosedException;
-use App\Exceptions\NoBillableEnrollmentsException;
 use App\Mail\MonthlyCompetenciesReportMail;
-use App\Models\SchoolClass;
+use App\Models\Partner;
 use App\Models\User;
 use App\Services\Charges\MonthlyChargeGenerator;
+use App\Services\Charges\MonthlyClosingResult;
 use Carbon\CarbonInterface;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Mail;
 
 /**
- * Fecha automaticamente a competência do mês anterior para toda turma em
- * andamento com modalidade de cobrança Mensal — substitui o clique manual em
+ * Fecha automaticamente a competência do mês anterior: um boleto único por
+ * instituição, somando as turmas em andamento com modalidade Mensal (ver
+ * MonthlyChargeGenerator::generateForPartner). Boletos retidos pela regra de
+ * variação não vão ao Asaas e aparecem no relatório e no painel.
+ *
+ * Histórico: antes da Fase 1 era uma cobrança por turma — substitui o clique manual em
  * "Fechar competência" (ver ChargeController::generateFromSchoolClass), que
  * não escala para centenas de parceiros/milhares de turmas. Agendado
  * diariamente (ver routes/console.php), não só uma vez por mês: o comando é
@@ -41,57 +44,81 @@ class CloseMonthlyCompetencies extends Command
     {
         $referenceMonth = now()->subMonthNoOverflow()->startOfMonth();
 
-        $schoolClasses = SchoolClass::query()
-            ->with('course.partner', 'course.billingModality')
-            ->where('status', SchoolClassStatus::InProgress)
-            ->whereHas('course.billingModality', fn ($query) => $query->where('charge_type', ChargeType::Monthly))
+        $partners = Partner::query()
+            ->whereHas('courses', fn ($query) => $query
+                ->whereHas('billingModality', fn ($query) => $query->where('charge_type', ChargeType::Monthly))
+                ->whereHas('schoolClasses', fn ($query) => $query->where('status', SchoolClassStatus::InProgress)))
+            ->orderBy('id')
             ->get();
 
         $closed = [];
+        $held = [];
         $skipped = [];
         $failed = [];
         $alreadyClosedCount = 0;
 
-        foreach ($schoolClasses as $schoolClass) {
+        foreach ($partners as $partner) {
             try {
-                $charge = $generator->generate($schoolClass, $referenceMonth);
-
-                $closed[] = [
-                    'partner' => $schoolClass->course->partner->name,
-                    'schoolClass' => $schoolClass->name,
-                    'value' => $charge->charged_value,
-                ];
+                $result = $generator->generateForPartner($partner, $referenceMonth);
             } catch (MonthlyChargeAlreadyClosedException) {
                 // Já fechada antes do cron rodar (ex.: manualmente) — nada a fazer nem reportar.
                 $alreadyClosedCount++;
-            } catch (NoBillableEnrollmentsException) {
-                $skipped[] = [
-                    'partner' => $schoolClass->course->partner->name,
-                    'schoolClass' => $schoolClass->name,
-                ];
-            } catch (MissingSchoolClassDurationException) {
-                $failed[] = [
-                    'partner' => $schoolClass->course->partner->name,
-                    'schoolClass' => $schoolClass->name,
-                    'reason' => 'Turma sem duração (em meses) configurada.',
-                ];
+
+                continue;
             } catch (AsaasApiException $exception) {
                 $failed[] = [
-                    'partner' => $schoolClass->course->partner->name,
-                    'schoolClass' => $schoolClass->name,
+                    'partner' => $partner->name,
+                    'schoolClass' => 'Boleto da instituição',
                     'reason' => $exception->getMessage(),
                 ];
+
+                continue;
+            }
+
+            foreach ($result->skipped as $item) {
+                $row = ['partner' => $partner->name, 'schoolClass' => $item['schoolClass']->name];
+
+                if ($item['reason'] === MonthlyClosingResult::NO_BILLABLE_ENROLLMENTS) {
+                    $skipped[] = $row;
+                } elseif ($item['reason'] !== MonthlyClosingResult::ALREADY_CLOSED_PER_CLASS) {
+                    $failed[] = [...$row, 'reason' => MonthlyClosingResult::describe($item['reason'])];
+                }
+            }
+
+            foreach ($result->warnings as $item) {
+                $failed[] = [
+                    'partner' => $partner->name,
+                    'schoolClass' => $item['schoolClass']->name,
+                    'reason' => MonthlyClosingResult::describe($item['reason']),
+                ];
+            }
+
+            if (! $result->charge) {
+                continue;
+            }
+
+            $row = [
+                'partner' => $partner->name,
+                'schoolClass' => $result->charge->items->count().' turma(s)',
+                'value' => $result->charge->charged_value,
+            ];
+
+            if ($result->charge->isAwaitingRelease()) {
+                $held[] = [...$row, 'reason' => implode(' ', $result->charge->hold_reasons ?? [])];
+            } else {
+                $closed[] = $row;
             }
         }
 
-        if (count($closed) > 0 || count($skipped) > 0 || count($failed) > 0) {
-            $this->sendReport($referenceMonth, $closed, $skipped, $failed);
+        if (count($closed) > 0 || count($held) > 0 || count($skipped) > 0 || count($failed) > 0) {
+            $this->sendReport($referenceMonth, $closed, $skipped, $failed, $held);
         }
 
         $this->info(sprintf(
-            'Competência %s: %d fechada(s), %d pulada(s), %d falha(s), %d já fechada(s) antes.',
+            'Competência %s: %d boleto(s) enviado(s), %d retido(s), %d turma(s) pulada(s), %d falha(s), %d já fechada(s) antes.',
             $referenceMonth->format('m/Y'),
             count($closed),
+            count($held),
             count($skipped),
             count($failed),
             $alreadyClosedCount,
@@ -104,8 +131,9 @@ class CloseMonthlyCompetencies extends Command
      * @param  array<int, array{partner: string, schoolClass: string, value: string}>  $closed
      * @param  array<int, array{partner: string, schoolClass: string}>  $skipped
      * @param  array<int, array{partner: string, schoolClass: string, reason: string}>  $failed
+     * @param  array<int, array{partner: string, schoolClass: string, value: string, reason: string}>  $held
      */
-    private function sendReport(CarbonInterface $referenceMonth, array $closed, array $skipped, array $failed): void
+    private function sendReport(CarbonInterface $referenceMonth, array $closed, array $skipped, array $failed, array $held): void
     {
         $recipients = User::role('Financeiro')->where('is_active', true)->pluck('email');
 
@@ -113,6 +141,6 @@ class CloseMonthlyCompetencies extends Command
             return;
         }
 
-        Mail::to($recipients)->send(new MonthlyCompetenciesReportMail($referenceMonth, $closed, $skipped, $failed));
+        Mail::to($recipients)->send(new MonthlyCompetenciesReportMail($referenceMonth, $closed, $skipped, $failed, $held));
     }
 }

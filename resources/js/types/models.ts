@@ -184,10 +184,34 @@ export type ChargeHistory = {
     updated_at: string;
 };
 
+/** Linha de uma turma dentro do boleto mensal único da instituição. */
+export type ChargeItem = {
+    id: number;
+    charge_id: number;
+    course_id: number;
+    school_class_id: number;
+    month_index: number;
+    is_final: boolean;
+    course_total_value: string;
+    applied_percentage: string;
+    duration_months: number;
+    per_student_value: string;
+    active_count: number;
+    entries_count: number;
+    exits_count: number;
+    installment_amount: string;
+    settlement_amount: string;
+    amount: string;
+    course?: CourseOption;
+    school_class?: SchoolClassOption;
+    charge?: Charge;
+};
+
 export type Charge = {
     id: number;
     partner_id: number;
-    course_id: number;
+    /** Nulo no boleto mensal único da instituição (soma vários cursos). */
+    course_id: number | null;
     school_class_id: number | null;
     enrollment_id: number | null;
     type: ChargeType;
@@ -200,6 +224,16 @@ export type Charge = {
     boleto_url: string | null;
     asaas_status: ChargeAsaasStatus;
     created_by: number | null;
+    active_count?: number | null;
+    settlement_amount?: string;
+    previous_charged_value?: string | null;
+    previous_active_count?: number | null;
+    /** Preenchido = boleto retido pela regra de variação, não enviado ao Asaas. */
+    held_at?: string | null;
+    hold_reasons?: string[] | null;
+    released_at?: string | null;
+    released_by?: { id: number; name: string } | null;
+    items?: ChargeItem[];
     partner?: PartnerOption;
     course?: CourseOption;
     school_class?: SchoolClassOption;
