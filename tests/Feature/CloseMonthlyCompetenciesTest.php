@@ -5,6 +5,7 @@ use App\Mail\ChargeGeneratedMail;
 use App\Mail\MonthlyCompetenciesReportMail;
 use App\Models\BillingModality;
 use App\Models\Charge;
+use App\Models\ChargeItem;
 use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\Partner;
@@ -60,15 +61,15 @@ test('the command closes the previous month for every in-progress school class w
         'total_value' => 1000,
         'certification_percentage' => 10,
     ]);
-    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(10)->create(['course_id' => $course->id]);
-    Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
-    Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
+    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(10)->create(['course_id' => $course->id, 'start_date' => '2026-05-01']);
+    Enrollment::factory()->create(['school_class_id' => $schoolClass->id, 'enrollment_date' => '2026-05-01']);
+    Enrollment::factory()->create(['school_class_id' => $schoolClass->id, 'enrollment_date' => '2026-05-01']);
 
     $this->artisan('charges:close-monthly-competencies')->assertSuccessful();
 
-    // total = 1000 (curso) × 2 (alunos) = 2000; base = 2000 / 10 (meses) = 200; cobrado = 200 × 10% = 20.
+    // valor por aluno = 1000 × 10% = 100; parcela = 100 ÷ 10 (meses) × 2 (alunos) = 20.
     $this->assertDatabaseHas('charges', [
-        'school_class_id' => $schoolClass->id,
+        'school_class_id' => null,
         'partner_id' => $partner->id,
         'type' => 'monthly',
         'base_value' => 200.00,
@@ -91,8 +92,8 @@ test('a school class without any billable enrollment is skipped and reported, no
 
     $billingModality = BillingModality::factory()->monthly()->create();
     $course = Course::factory()->create(['billing_modality_id' => $billingModality->id]);
-    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(12)->create(['course_id' => $course->id]);
-    Enrollment::factory()->droppedOut()->create(['school_class_id' => $schoolClass->id]);
+    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(12)->create(['course_id' => $course->id, 'start_date' => '2026-05-01']);
+    Enrollment::factory()->droppedOut()->create(['school_class_id' => $schoolClass->id, 'enrollment_date' => '2026-05-01']);
 
     $this->artisan('charges:close-monthly-competencies')->assertSuccessful();
 
@@ -145,12 +146,12 @@ test('a failure on one school class does not block the others and is reported', 
     $billingModality = BillingModality::factory()->monthly()->create();
 
     $failingCourse = Course::factory()->create(['billing_modality_id' => $billingModality->id]);
-    $failingClass = SchoolClass::factory()->inProgress()->withDuration(12)->create(['course_id' => $failingCourse->id]);
-    Enrollment::factory()->create(['school_class_id' => $failingClass->id]);
+    $failingClass = SchoolClass::factory()->inProgress()->withDuration(12)->create(['course_id' => $failingCourse->id, 'start_date' => '2026-05-01']);
+    Enrollment::factory()->create(['school_class_id' => $failingClass->id, 'enrollment_date' => '2026-05-01']);
 
     $okCourse = Course::factory()->create(['billing_modality_id' => $billingModality->id]);
-    $okClass = SchoolClass::factory()->inProgress()->withDuration(12)->create(['course_id' => $okCourse->id]);
-    Enrollment::factory()->create(['school_class_id' => $okClass->id]);
+    $okClass = SchoolClass::factory()->inProgress()->withDuration(12)->create(['course_id' => $okCourse->id, 'start_date' => '2026-05-01']);
+    Enrollment::factory()->create(['school_class_id' => $okClass->id, 'enrollment_date' => '2026-05-01']);
 
     Http::fake(function (ClientRequest $request) use ($failingCourse) {
         if (str_contains($request->url(), '/customers') && $request->method() === 'POST') {
@@ -178,8 +179,9 @@ test('a failure on one school class does not block the others and is reported', 
 
     $this->artisan('charges:close-monthly-competencies')->assertSuccessful();
 
-    expect(Charge::where('school_class_id', $okClass->id)->count())->toBe(1);
-    expect(Charge::where('school_class_id', $failingClass->id)->count())->toBe(0);
+    expect(ChargeItem::where('school_class_id', $okClass->id)->count())->toBe(1);
+    expect(ChargeItem::where('school_class_id', $failingClass->id)->count())->toBe(0);
+    expect(Charge::where('partner_id', $failingCourse->partner_id)->count())->toBe(0);
 
     Mail::assertSent(MonthlyCompetenciesReportMail::class, function (MonthlyCompetenciesReportMail $mail) {
         return count($mail->closed) === 1 && count($mail->failed) === 1;
@@ -215,8 +217,8 @@ test('only active users with the Financeiro role receive the report', function (
 
     $billingModality = BillingModality::factory()->monthly()->create();
     $course = Course::factory()->create(['billing_modality_id' => $billingModality->id]);
-    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(12)->create(['course_id' => $course->id]);
-    Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
+    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(12)->create(['course_id' => $course->id, 'start_date' => '2026-05-01']);
+    Enrollment::factory()->create(['school_class_id' => $schoolClass->id, 'enrollment_date' => '2026-05-01']);
 
     $this->artisan('charges:close-monthly-competencies')->assertSuccessful();
 

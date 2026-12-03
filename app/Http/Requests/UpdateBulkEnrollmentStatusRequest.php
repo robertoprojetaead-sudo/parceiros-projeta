@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Concerns\EnrollmentValidationRules;
 use App\Enums\EnrollmentStatus;
 use App\Models\Enrollment;
 use Illuminate\Foundation\Http\FormRequest;
@@ -10,6 +11,8 @@ use Illuminate\Validation\Rules\Enum;
 
 class UpdateBulkEnrollmentStatusRequest extends FormRequest
 {
+    use EnrollmentValidationRules;
+
     /**
      * @return array<string, array<int, mixed>>
      */
@@ -19,6 +22,7 @@ class UpdateBulkEnrollmentStatusRequest extends FormRequest
             'enrollment_ids' => ['required', 'array', 'min:1'],
             'enrollment_ids.*' => ['integer', 'distinct', Rule::exists(Enrollment::class, 'id')],
             'status' => ['required', new Enum(EnrollmentStatus::class)],
+            ...$this->statusChangeRules(),
         ];
     }
 }

@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Nova cobrança — {{ $charge->course->name }}</title>
+    <title>Nova cobrança — {{ $charge->label() }}</title>
 </head>
 <body style="margin:0; padding:0; background-color:#F6F5F6; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#F6F5F6; padding:32px 16px;">
@@ -21,12 +21,18 @@
                                 Nova cobrança gerada
                             </h1>
                             <p style="margin:0 0 24px; font-size:15px; line-height:24px; color:#4F4653; text-align:center;">
-                                Olá, {{ $charge->partner->name }}. Uma nova cobrança referente ao curso
-                                <strong>{{ $charge->course->name }}</strong>
-                                @if ($charge->schoolClass)
-                                    (turma {{ $charge->schoolClass->name }})
+                                @if ($charge->course && ! $charge->items->count())
+                                    Olá, {{ $charge->partner->name }}. Uma nova cobrança referente ao curso
+                                    <strong>{{ $charge->course->name }}</strong>
+                                    @if ($charge->schoolClass)
+                                        (turma {{ $charge->schoolClass->name }})
+                                    @endif
+                                    foi gerada.
+                                @else
+                                    Olá, {{ $charge->partner->name }}. A cobrança de certificação da
+                                    <strong>{{ $charge->label() }}</strong>
+                                    foi gerada, somando {{ $charge->items->count() }} turma(s).
                                 @endif
-                                foi gerada.
                             </p>
                         </td>
                     </tr>

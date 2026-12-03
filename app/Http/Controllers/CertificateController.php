@@ -11,6 +11,8 @@ use App\Models\Certificate;
 use App\Models\Charge;
 use App\Models\Enrollment;
 use App\Models\SchoolClass;
+use App\Services\Billing\EnrollmentBalance;
+use App\Services\Billing\Money;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -22,7 +24,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CertificateController extends Controller
 {
-    public function __construct()
+    public function __construct(private readonly EnrollmentBalance $balance)
     {
         $this->authorizeResource(Certificate::class, 'certificate');
     }
@@ -67,8 +69,8 @@ class CertificateController extends Controller
     /**
      * Modalidade "à vista": o certificado só pode ser solicitado depois que a
      * cobrança gerada a partir da matrícula (ver ChargeController::generateFromEnrollment())
-     * estiver paga. Modalidade mensal: a competência mais recente já fechada
-     * para a turma (ver MonthlyChargeGenerator) precisa estar paga.
+     * estiver paga. Modalidade mensal: o saldo do aluno precisa estar zerado
+     * — parcelas e acerto final pagos (ver EnrollmentBalance).
      */
     public function store(StoreCertificateRequest $request): RedirectResponse
     {
@@ -78,14 +80,17 @@ class CertificateController extends Controller
         $chargeType = $enrollment->schoolClass->course->billingModality->charge_type;
         $paidCharge = $chargeType === ChargeType::Single
             ? $this->paidSingleChargeFor($enrollment)
-            : $this->latestPaidMonthlyChargeFor($enrollment->schoolClass);
+            : $this->paidUpMonthlyChargeFor($enrollment);
 
         if (! $paidCharge) {
             Inertia::flash('toast', [
                 'type' => 'error',
                 'message' => $chargeType === ChargeType::Single
                     ? 'É necessário gerar e receber o pagamento da cobrança antes de solicitar o certificado.'
-                    : 'É necessário que a competência mensal mais recente da turma esteja paga antes de solicitar o certificado.',
+                    : sprintf(
+                        'O aluno ainda tem saldo em aberto de %s (parcelas e acerto final). O certificado só sai com o valor integral pago.',
+                        Money::format($this->balance->openBalanceCents($enrollment)),
+                    ),
             ]);
 
             return back();
@@ -131,7 +136,7 @@ class CertificateController extends Controller
             $chargeType = $enrollment->schoolClass->course->billingModality->charge_type;
             $paidCharge = $chargeType === ChargeType::Single
                 ? $this->paidSingleChargeFor($enrollment)
-                : $this->latestPaidMonthlyChargeFor($enrollment->schoolClass);
+                : $this->paidUpMonthlyChargeFor($enrollment);
 
             if (! $paidCharge) {
                 $skipped++;
@@ -188,19 +193,17 @@ class CertificateController extends Controller
     }
 
     /**
-     * Competência mensal mais recente da turma — só libera certificado se
-     * ela estiver paga; competências anteriores pagas não bastam, a turma
-     * precisa estar "em dia" na competência mais recente já fechada.
+     * Modalidade mensal: só libera com o saldo do aluno zerado — todas as
+     * parcelas e o acerto final pagos (ver EnrollmentBalance). Devolve a
+     * cobrança paga mais recente do aluno, que fica vinculada ao certificado.
      */
-    private function latestPaidMonthlyChargeFor(SchoolClass $schoolClass): ?Charge
+    private function paidUpMonthlyChargeFor(Enrollment $enrollment): ?Charge
     {
-        $latest = Charge::query()
-            ->where('school_class_id', $schoolClass->id)
-            ->where('type', ChargeType::Monthly)
-            ->orderByDesc('reference_month')
-            ->first();
+        if (! $this->balance->isPaidUp($enrollment)) {
+            return null;
+        }
 
-        return $latest?->asaas_status === ChargeAsaasStatus::Paid ? $latest : null;
+        return $this->balance->latestPaidCharge($enrollment);
     }
 
     public function edit(Certificate $certificate): Response

@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\Charge;
+use App\Models\Enrollment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -51,4 +53,34 @@ function userWithRole(string $role): User
     $user->assignRole($role);
 
     return $user;
+}
+
+/**
+ * Cobrança mensal consolidada PAGA cobrindo as matrículas dadas, com a parte
+ * de cada aluno = o valor integral dele (valor do curso × percentual), ou o
+ * valor informado. Usada para liberar o certificado nos testes (a trava da
+ * modalidade mensal é o saldo do aluno zerado).
+ *
+ * @param  list<Enrollment>  $enrollments
+ */
+function paidMonthlyChargeCovering(array $enrollments, ?string $amountPerStudent = null, bool $paid = true, ?string $referenceMonth = null): Charge
+{
+    $schoolClass = $enrollments[0]->schoolClass()->with('course')->first();
+    $course = $schoolClass->course;
+    $perStudent = $amountPerStudent ?? number_format(round((float) $course->total_value * (float) $course->certification_percentage / 100, 2), 2, '.', '');
+
+    $factory = Charge::factory()->monthly();
+    $charge = ($paid ? $factory->paid() : $factory)->create([
+        'partner_id' => $course->partner_id,
+        'course_id' => $course->id,
+        'school_class_id' => null,
+        'reference_month' => $referenceMonth ?? now()->startOfMonth(),
+        'charged_value' => (float) $perStudent * count($enrollments),
+    ]);
+
+    foreach ($enrollments as $enrollment) {
+        $charge->enrollments()->attach($enrollment->id, ['amount' => $perStudent]);
+    }
+
+    return $charge;
 }

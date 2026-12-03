@@ -5,6 +5,7 @@ use App\Enums\EnrollmentStatus;
 use App\Mail\ChargeGeneratedMail;
 use App\Models\BillingModality;
 use App\Models\Charge;
+use App\Models\ChargeItem;
 use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\Partner;
@@ -12,6 +13,7 @@ use App\Models\SchoolClass;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as ClientRequest;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -584,7 +586,7 @@ test('operacional and consulta cannot generate bulk charges', function () {
     }
 });
 
-test('financeiro can close a competência and generate a fixed monthly installment charge', function () {
+test('financeiro can close a competência from a school class and generate the institution monthly boleto', function () {
     fakeAsaas();
     Mail::fake();
 
@@ -597,25 +599,34 @@ test('financeiro can close a competência and generate a fixed monthly installme
         'total_value' => 1000,
         'certification_percentage' => 10,
     ]);
-    $schoolClass = SchoolClass::factory()->withDuration(10)->create(['course_id' => $course->id]);
+    $schoolClass = SchoolClass::factory()->withDuration(10)->create(['course_id' => $course->id, 'start_date' => '2026-07-01']);
     // Uma Evadida e uma Trancada — não contam para a quantidade de alunos.
-    Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
-    Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
-    Enrollment::factory()->droppedOut()->create(['school_class_id' => $schoolClass->id]);
-    Enrollment::factory()->create(['school_class_id' => $schoolClass->id, 'status' => EnrollmentStatus::OnHold]);
+    Enrollment::factory()->create(['school_class_id' => $schoolClass->id, 'enrollment_date' => '2026-07-01']);
+    Enrollment::factory()->create(['school_class_id' => $schoolClass->id, 'enrollment_date' => '2026-07-01']);
+    Enrollment::factory()->droppedOut()->create(['school_class_id' => $schoolClass->id, 'enrollment_date' => '2026-07-01']);
+    Enrollment::factory()->create(['school_class_id' => $schoolClass->id, 'enrollment_date' => '2026-07-01', 'status' => EnrollmentStatus::OnHold]);
 
     $this->actingAs($user)
         ->post(route('charges.generate-from-class', $schoolClass), ['reference_month' => '2026-07'])
         ->assertRedirect();
 
-    // total = 1000 (curso) × 2 (alunos elegíveis) = 2000; base = 2000 / 10 (meses) = 200; cobrado = 200 × 10% = 20.
+    // valor por aluno = 1000 × 10% = 100; parcela = 100 ÷ 10 (meses) × 2 (alunos elegíveis) = 20.
     $this->assertDatabaseHas('charges', [
-        'school_class_id' => $schoolClass->id,
+        'school_class_id' => null,
         'partner_id' => $partner->id,
         'type' => 'monthly',
         'base_value' => 200.00,
         'charged_value' => 20.00,
+        'active_count' => 2,
     ]);
+    $this->assertDatabaseHas('charge_items', [
+        'school_class_id' => $schoolClass->id,
+        'month_index' => 1,
+        'active_count' => 2,
+        'installment_amount' => 20.00,
+        'amount' => 20.00,
+    ]);
+    expect(DB::table('charge_enrollment')->sum('amount'))->toEqual('20.0000');
 
     Mail::assertSent(ChargeGeneratedMail::class, fn (ChargeGeneratedMail $mail) => $mail->charge->partner_id === $partner->id);
 });
@@ -642,7 +653,7 @@ test('closing a competência without any billable enrollment is blocked', functi
     $user = userWithRole('Financeiro');
     $billingModality = BillingModality::factory()->monthly()->create();
     $course = Course::factory()->create(['billing_modality_id' => $billingModality->id]);
-    $schoolClass = SchoolClass::factory()->withDuration(12)->create(['course_id' => $course->id]);
+    $schoolClass = SchoolClass::factory()->withDuration(12)->create(['course_id' => $course->id, 'start_date' => '2026-07-01']);
     Enrollment::factory()->droppedOut()->create(['school_class_id' => $schoolClass->id]);
 
     $this->actingAs($user)
@@ -659,15 +670,16 @@ test('closing the same competência twice for a school class is blocked', functi
     $user = userWithRole('Financeiro');
     $billingModality = BillingModality::factory()->monthly()->create();
     $course = Course::factory()->create(['billing_modality_id' => $billingModality->id]);
-    $schoolClass = SchoolClass::factory()->withDuration(12)->create(['course_id' => $course->id]);
-    Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
+    $schoolClass = SchoolClass::factory()->withDuration(12)->create(['course_id' => $course->id, 'start_date' => '2026-07-01']);
+    Enrollment::factory()->create(['school_class_id' => $schoolClass->id, 'enrollment_date' => '2026-07-01']);
 
     $this->actingAs($user)->post(route('charges.generate-from-class', $schoolClass), ['reference_month' => '2026-07']);
     $this->actingAs($user)
         ->post(route('charges.generate-from-class', $schoolClass), ['reference_month' => '2026-07'])
         ->assertRedirect();
 
-    expect(Charge::where('school_class_id', $schoolClass->id)->count())->toBe(1);
+    expect(Charge::count())->toBe(1);
+    expect(ChargeItem::where('school_class_id', $schoolClass->id)->count())->toBe(1);
 });
 
 test('financeiro can edit a pending charge and it is recorded in history', function () {

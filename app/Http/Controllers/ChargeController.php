@@ -20,6 +20,7 @@ use App\Models\Enrollment;
 use App\Models\Partner;
 use App\Models\SchoolClass;
 use App\Services\Asaas\AsaasClient;
+use App\Services\Billing\Money;
 use App\Services\Charges\AsaasCustomerResolver;
 use App\Services\Charges\ChargeNotifier;
 use App\Services\Charges\MonthlyChargeGenerator;
@@ -78,12 +79,13 @@ class ChargeController extends Controller
                 'asaas_status' => $asaasStatus !== '' ? $asaasStatus : null,
             ],
             'partners' => Partner::query()->orderBy('name')->get(['id', 'name']),
+            'heldCharges' => Charge::query()->awaitingRelease()->with('partner')->orderBy('held_at')->get(),
         ]);
     }
 
     public function edit(Charge $charge): Response
     {
-        $charge->load('partner', 'course', 'schoolClass', 'histories.user');
+        $charge->load('partner', 'course', 'schoolClass', 'histories.user', 'items.schoolClass', 'items.course', 'releasedBy');
 
         return Inertia::render('charges/Edit', [
             'charge' => $charge,
@@ -92,6 +94,12 @@ class ChargeController extends Controller
 
     public function update(UpdateChargeRequest $request, Charge $charge): RedirectResponse
     {
+        if ($charge->isAwaitingRelease()) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => 'Boleto retido: confirme o envio ou cancele antes de editar.']);
+
+            return back();
+        }
+
         $previousChargedValue = $charge->charged_value;
         $previousDueDate = $charge->due_date;
 
@@ -124,12 +132,15 @@ class ChargeController extends Controller
 
     public function destroy(Request $request, Charge $charge): RedirectResponse
     {
-        try {
-            $this->asaas->cancelCharge($charge->asaas_charge_id);
-        } catch (AsaasApiException $exception) {
-            Inertia::flash('toast', ['type' => 'error', 'message' => $exception->getMessage()]);
+        // Boleto retido ainda não existe no Asaas: cancela só aqui.
+        if ($charge->asaas_charge_id) {
+            try {
+                $this->asaas->cancelCharge($charge->asaas_charge_id);
+            } catch (AsaasApiException $exception) {
+                Inertia::flash('toast', ['type' => 'error', 'message' => $exception->getMessage()]);
 
-            return back();
+                return back();
+            }
         }
 
         $charge->update(['asaas_status' => ChargeAsaasStatus::Cancelled]);
@@ -154,6 +165,12 @@ class ChargeController extends Controller
     public function refreshStatus(Charge $charge): RedirectResponse
     {
         $this->authorize('create', Charge::class);
+
+        if (! $charge->asaas_charge_id) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => 'Esta cobrança ainda não foi enviada ao Asaas.']);
+
+            return back();
+        }
 
         try {
             $payment = $this->asaas->find($charge->asaas_charge_id);
@@ -180,11 +197,50 @@ class ChargeController extends Controller
     {
         $this->authorize('create', Charge::class);
 
+        if ($charge->isAwaitingRelease()) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => 'Boleto retido: confirme o envio antes de reenviar ao parceiro.']);
+
+            return back();
+        }
+
         $sent = $this->chargeNotifier->notifyPartner($charge);
 
         Inertia::flash('toast', $sent
             ? ['type' => 'success', 'message' => 'Cobrança reenviada para o e-mail do parceiro.']
             : ['type' => 'error', 'message' => 'Não foi possível reenviar a cobrança. Tente novamente.']);
+
+        return back();
+    }
+
+    /**
+     * "Confirmar boleto": envia ao Asaas um boleto mensal que ficou retido
+     * pela regra de variação (ver ChargeHoldPolicy) e notifica a instituição.
+     */
+    public function release(Request $request, Charge $charge): RedirectResponse
+    {
+        $this->authorize('update', $charge);
+
+        if (! $charge->isAwaitingRelease()) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => 'Este boleto não está retido.']);
+
+            return back();
+        }
+
+        if ((float) $charge->charged_value <= 0) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => 'Boleto zerado não pode ser enviado ao Asaas — cancele a cobrança.']);
+
+            return back();
+        }
+
+        try {
+            $this->monthlyChargeGenerator->release($charge, $request->user()->id);
+        } catch (AsaasApiException $exception) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => $exception->getMessage()]);
+
+            return back();
+        }
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Boleto confirmado e enviado ao Asaas.']);
 
         return back();
     }
@@ -270,6 +326,9 @@ class ChargeController extends Controller
             'created_by' => $request->user()->id,
         ]);
 
+        // Valor cobrado deste aluno nesta cobrança (Fase 1).
+        $charge->enrollments()->attach($enrollment->id, ['amount' => Money::fractionsToDecimal(Money::toCents($chargedValue) * Money::FRACTIONS_PER_CENT)]);
+
         $this->chargeNotifier->notifyPartner($charge);
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Cobrança gerada no Asaas.']);
@@ -290,7 +349,7 @@ class ChargeController extends Controller
         $referenceMonth = Carbon::parse($request->validated('reference_month'));
 
         try {
-            $this->monthlyChargeGenerator->generate($schoolClass, $referenceMonth, $request->user()->id);
+            $charge = $this->monthlyChargeGenerator->generate($schoolClass, $referenceMonth, $request->user()->id);
         } catch (InvalidBillingModalityException) {
             Inertia::flash('toast', [
                 'type' => 'error',
@@ -299,7 +358,7 @@ class ChargeController extends Controller
 
             return back();
         } catch (MonthlyChargeAlreadyClosedException) {
-            Inertia::flash('toast', ['type' => 'error', 'message' => 'Esta competência já foi fechada para esta turma.']);
+            Inertia::flash('toast', ['type' => 'error', 'message' => 'Esta competência já foi fechada para a instituição desta turma.']);
 
             return back();
         } catch (MissingSchoolClassDurationException) {
@@ -319,7 +378,9 @@ class ChargeController extends Controller
             return back();
         }
 
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Cobrança do mês gerada no Asaas.']);
+        Inertia::flash('toast', $charge->isAwaitingRelease()
+            ? ['type' => 'error', 'message' => 'Boleto da instituição calculado, mas RETIDO: confirme em Cobranças antes do envio.']
+            : ['type' => 'success', 'message' => 'Boleto único da instituição gerado no Asaas.']);
 
         return back();
     }
@@ -422,7 +483,16 @@ class ChargeController extends Controller
                 'created_by' => $request->user()->id,
             ]);
 
-            $charge->enrollments()->attach($enrollments->pluck('id'));
+            // Valor cobrado de cada aluno, repartido sem perder fração.
+            $shares = Money::allocate(
+                Money::toCents($chargedValue) * Money::FRACTIONS_PER_CENT,
+                array_fill_keys($enrollments->pluck('id')->sort()->values()->all(), 1),
+            );
+
+            $charge->enrollments()->attach(array_map(
+                fn (int $fractions) => ['amount' => Money::fractionsToDecimal($fractions)],
+                $shares,
+            ));
 
             return $charge;
         });

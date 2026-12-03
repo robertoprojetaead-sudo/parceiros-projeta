@@ -21,19 +21,41 @@
                                 Fechamento de competências — {{ $referenceMonth->format('m/Y') }}
                             </h1>
                             <p style="margin:0 0 24px; font-size:15px; line-height:24px; color:#4F4653; text-align:center;">
-                                {{ count($closed) }} cobrança(s) gerada(s), {{ count($skipped) }} pulada(s) e {{ count($failed) }} com falha.
+                                {{ count($closed) }} boleto(s) enviado(s), {{ count($held ?? []) }} retido(s), {{ count($skipped) }} turma(s) pulada(s) e {{ count($failed) }} com falha.
                             </p>
                         </td>
                     </tr>
 
-                    @if (count($closed) > 0)
+                    @if (count($held ?? []) > 0)
                         <tr>
                             <td style="padding:8px 32px 0;">
-                                <h2 style="margin:0 0 8px; font-size:14px; color:#252127;">Cobranças geradas</h2>
+                                <h2 style="margin:0 0 8px; font-size:14px; color:#C0392B;">Alerta: confirmar boleto — retidos, não enviados ao Asaas</h2>
                                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; font-size:13px;">
                                     <tr>
                                         <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#887B8E; font-weight:600;">Parceiro</td>
-                                        <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#887B8E; font-weight:600;">Turma</td>
+                                        <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#887B8E; font-weight:600;">Motivo</td>
+                                        <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#887B8E; font-weight:600; text-align:right;">Valor</td>
+                                    </tr>
+                                    @foreach ($held as $item)
+                                        <tr>
+                                            <td style="padding:6px 0; border-bottom:1px solid #F6F5F6; color:#4F4653;">{{ $item['partner'] }}</td>
+                                            <td style="padding:6px 0; border-bottom:1px solid #F6F5F6; color:#4F4653;">{{ $item['reason'] }}</td>
+                                            <td style="padding:6px 0; border-bottom:1px solid #F6F5F6; color:#4F4653; text-align:right;">R$ {{ number_format((float) $item['value'], 2, ',', '.') }}</td>
+                                        </tr>
+                                    @endforeach
+                                </table>
+                            </td>
+                        </tr>
+                    @endif
+
+                    @if (count($closed) > 0)
+                        <tr>
+                            <td style="padding:8px 32px 0;">
+                                <h2 style="margin:0 0 8px; font-size:14px; color:#252127;">Boletos enviados</h2>
+                                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; font-size:13px;">
+                                    <tr>
+                                        <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#887B8E; font-weight:600;">Parceiro</td>
+                                        <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#887B8E; font-weight:600;">Turmas</td>
                                         <td style="padding:6px 0; border-bottom:1px solid #EBE9EC; color:#887B8E; font-weight:600; text-align:right;">Valor</td>
                                     </tr>
                                     @foreach ($closed as $item)

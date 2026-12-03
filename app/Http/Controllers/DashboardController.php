@@ -42,6 +42,9 @@ class DashboardController extends Controller
                 'activePartnersCount' => Partner::query()->where('status', PartnerStatus::Active)->count(),
                 'activeSchoolClassesCount' => SchoolClass::query()->where('status', SchoolClassStatus::InProgress)->count(),
             ],
+            // Faixa vermelha "Alerta: confirmar boleto" — boletos mensais
+            // retidos pela regra de variação, ainda não enviados ao Asaas.
+            'heldCharges' => Charge::query()->awaitingRelease()->with('partner:id,name')->orderBy('held_at')->get(),
             'activeSchoolClasses' => SchoolClass::query()
                 ->with('course.partner')
                 ->withCount('enrollments')

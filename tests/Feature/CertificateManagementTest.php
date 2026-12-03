@@ -45,7 +45,7 @@ test('operacional can list, search and request certificates', function () {
     $course = Course::factory()->create(['billing_modality_id' => BillingModality::factory()->monthly()]);
     $schoolClass = SchoolClass::factory()->create(['course_id' => $course->id]);
     $newEnrollment = Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
-    Charge::factory()->monthly()->paid()->create(['school_class_id' => $schoolClass->id]);
+    paidMonthlyChargeCovering([$newEnrollment]);
 
     $this->actingAs($user)
         ->from(route('certificates.create'))
@@ -82,19 +82,19 @@ test('requesting a certificate for a monthly-modality enrollment without a paid 
     $this->assertDatabaseMissing('certificates', ['enrollment_id' => $enrollment->id]);
 });
 
-test('requesting a certificate for a monthly-modality enrollment is blocked when the most recent competência is unpaid, even if an older one was paid', function () {
+test('requesting a certificate for a monthly-modality enrollment is blocked while the student has an open balance, even if the latest competência is paid', function () {
     $user = userWithRole('Operacional');
-    $course = Course::factory()->create(['billing_modality_id' => BillingModality::factory()->monthly()]);
+    $course = Course::factory()->create([
+        'billing_modality_id' => BillingModality::factory()->monthly(),
+        'total_value' => 2500,
+        'certification_percentage' => 10,
+    ]);
     $schoolClass = SchoolClass::factory()->create(['course_id' => $course->id]);
     $enrollment = Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
-    Charge::factory()->monthly()->paid()->create([
-        'school_class_id' => $schoolClass->id,
-        'reference_month' => now()->subMonth()->startOfMonth(),
-    ]);
-    Charge::factory()->monthly()->create([
-        'school_class_id' => $schoolClass->id,
-        'reference_month' => now()->startOfMonth(),
-    ]);
+
+    // Parcela antiga em aberto + a mais recente paga: antes da Fase 1 isso liberava o certificado.
+    paidMonthlyChargeCovering([$enrollment], '125.00', paid: false, referenceMonth: now()->subMonth()->startOfMonth()->toDateString());
+    paidMonthlyChargeCovering([$enrollment], '125.00');
 
     $this->actingAs($user)
         ->post(route('certificates.store'), ['enrollment_id' => $enrollment->id])
@@ -103,26 +103,42 @@ test('requesting a certificate for a monthly-modality enrollment is blocked when
     $this->assertDatabaseMissing('certificates', ['enrollment_id' => $enrollment->id]);
 });
 
-test('requesting a certificate for a monthly-modality enrollment succeeds once the most recent competência is paid and links the certificate to it', function () {
+test('requesting a certificate for a monthly-modality enrollment is blocked when one cent is still open', function () {
     $user = userWithRole('Operacional');
-    $course = Course::factory()->create(['billing_modality_id' => BillingModality::factory()->monthly()]);
+    $course = Course::factory()->create([
+        'billing_modality_id' => BillingModality::factory()->monthly(),
+        'total_value' => 2500,
+        'certification_percentage' => 10,
+    ]);
     $schoolClass = SchoolClass::factory()->create(['course_id' => $course->id]);
     $enrollment = Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
-    Charge::factory()->monthly()->create([
-        'school_class_id' => $schoolClass->id,
-        'reference_month' => now()->subMonth()->startOfMonth(),
+    paidMonthlyChargeCovering([$enrollment], '249.99');
+
+    $this->actingAs($user)
+        ->post(route('certificates.store'), ['enrollment_id' => $enrollment->id])
+        ->assertRedirect();
+
+    $this->assertDatabaseMissing('certificates', ['enrollment_id' => $enrollment->id]);
+});
+
+test('requesting a certificate for a monthly-modality enrollment succeeds once the full value is paid and links the most recent paid charge', function () {
+    $user = userWithRole('Operacional');
+    $course = Course::factory()->create([
+        'billing_modality_id' => BillingModality::factory()->monthly(),
+        'total_value' => 2500,
+        'certification_percentage' => 10,
     ]);
-    $latestCharge = Charge::factory()->monthly()->paid()->create([
-        'school_class_id' => $schoolClass->id,
-        'reference_month' => now()->startOfMonth(),
-    ]);
+    $schoolClass = SchoolClass::factory()->create(['course_id' => $course->id]);
+    $enrollment = Enrollment::factory()->create(['school_class_id' => $schoolClass->id]);
+    paidMonthlyChargeCovering([$enrollment], '200.0000', referenceMonth: now()->subMonth()->startOfMonth()->toDateString());
+    $latest = paidMonthlyChargeCovering([$enrollment], '50.0000');
 
     $this->actingAs($user)
         ->post(route('certificates.store'), ['enrollment_id' => $enrollment->id])
         ->assertRedirect();
 
     $certificate = Certificate::where('enrollment_id', $enrollment->id)->firstOrFail();
-    expect($certificate->charge_id)->toBe($latestCharge->id);
+    expect($certificate->charge_id)->toBe($latest->id);
 });
 
 test('certificates can be filtered by school class and status', function () {
