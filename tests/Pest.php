@@ -2,19 +2,19 @@
 
 use App\Enums\EnrollmentStatus;
 use App\Models\BillingModality;
+use App\Models\Charge;
 use App\Models\Course;
+use App\Models\Enrollment;
 use App\Models\Partner;
 use App\Models\SchoolClass;
+use App\Models\User;
 use App\Services\Billing\EnrollmentStatusChanger;
 use App\Services\Billing\Money;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use App\Models\Charge;
-use App\Models\Enrollment;
-use App\Models\User;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /*
