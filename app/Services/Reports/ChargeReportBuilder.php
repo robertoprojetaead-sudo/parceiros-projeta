@@ -31,17 +31,11 @@ use Illuminate\Support\Facades\DB;
  * percentual), valor desta cobrança, cobrado até esta cobrança, pago e saldo
  * (valor por aluno − pago, o mesmo saldo da trava do certificado). Só nome
  * do aluno, sem CPF: o relatório vai por e-mail.
- *
- * @phpstan-type StudentRow array{enrollment_id: int, student_id: int, name: string, status: string, movement: string|null, amount_cents: int, settlement_cents: int, billed_cents: int, paid_cents: int, balance_cents: int}
- * @phpstan-type ClassRow array{school_class_id: int, school_class: string, month_index: int|null, duration_months: int|null, is_final: bool, course_value_cents: int, percentage: string, per_student_cents: int, active_count: int, entries_count: int|null, exits_count: int|null, on_hold_exits_count: int|null, installment_cents: int, settlement_cents: int, amount_cents: int, students: list<StudentRow>}
- * @phpstan-type CourseRow array{course_id: int, course: string, amount_cents: int, classes: list<ClassRow>}
- * @phpstan-type StudentSummary array{student_id: int, name: string, courses: list<string>, amount_cents: int, balance_cents: int}
- * @phpstan-type ChargeReport array{charge_id: int, partner: string, partner_document: string, reference_month: string|null, due_date: string|null, status: string, total_cents: int, installment_cents: int, settlement_cents: int, boleto_url: string|null, has_movements: bool, courses: list<CourseRow>, students: list<StudentSummary>, generated_at: string}
  */
 class ChargeReportBuilder
 {
     /**
-     * @return ChargeReport
+     * @return array<string, mixed>
      */
     public function build(Charge $charge): array
     {
@@ -58,15 +52,17 @@ class ChargeReportBuilder
         ]);
 
         $closingDate = $charge->reference_month?->copy()->endOfMonth();
-        $enrollmentIds = $charge->enrollments->pluck('id')
-            ->merge($charge->items->flatMap(fn (ChargeItem $item) => $item->movements->pluck('enrollment_id')))
-            ->unique()->values()->all();
+        $pivots = $this->pivotRows($charge);
+        $enrollmentIds = array_values(array_unique([
+            ...array_keys($pivots),
+            ...$charge->items->flatMap(fn (ChargeItem $item) => $item->movements->map(fn ($movement): int => $movement->enrollment_id))->all(),
+        ]));
         $billed = $this->billedFractions($enrollmentIds, $charge->id);
         $paid = $this->paidFractions($enrollmentIds);
 
         $classes = $charge->items->isNotEmpty()
-            ? $charge->items->map(fn (ChargeItem $item) => $this->classFromItem($charge, $item, $billed, $paid, $closingDate))
-            : $this->classesFromEnrollments($charge, $billed, $paid, $closingDate);
+            ? $charge->items->map(fn (ChargeItem $item) => $this->classFromItem($charge, $item, $pivots, $billed, $paid, $closingDate))
+            : $this->classesFromEnrollments($charge, $pivots, $billed, $paid, $closingDate);
 
         $courses = $classes->groupBy('course_id')->map(function (Collection $rows): array {
             $first = $rows->first();
@@ -98,23 +94,24 @@ class ChargeReportBuilder
     }
 
     /**
+     * @param  array<int, array{charge_item_id: int|null, amount: string, settlement_amount: string}>  $pivots
      * @param  array<int, int>  $billed
      * @param  array<int, int>  $paid
-     * @return array<string, mixed>
+     * @return non-empty-array<string, mixed>
      */
-    private function classFromItem(Charge $charge, ChargeItem $item, array $billed, array $paid, ?CarbonInterface $closingDate): array
+    private function classFromItem(Charge $charge, ChargeItem $item, array $pivots, array $billed, array $paid, ?CarbonInterface $closingDate): array
     {
         $perStudentCents = Money::toCents($item->per_student_value);
         $movements = $item->movements->keyBy('enrollment_id');
 
         $students = $charge->enrollments
-            ->filter(fn (Enrollment $enrollment) => (int) $enrollment->pivot->charge_item_id === $item->id)
+            ->filter(fn (Enrollment $enrollment) => ($pivots[$enrollment->id]['charge_item_id'] ?? null) === $item->id)
             ->map(fn (Enrollment $enrollment) => $this->studentRow(
                 $enrollment,
                 $movements->get($enrollment->id)?->movement,
                 $movements->get($enrollment->id)?->status_at_close?->label() ?? $this->statusAt($enrollment, $closingDate),
-                (string) $enrollment->pivot->amount,
-                (string) $enrollment->pivot->settlement_amount,
+                $pivots[$enrollment->id]['amount'],
+                $pivots[$enrollment->id]['settlement_amount'],
                 $perStudentCents,
                 $billed,
                 $paid,
@@ -158,11 +155,12 @@ class ChargeReportBuilder
     /**
      * Cobrança sem linhas por turma (à vista, lote ou mensal antiga).
      *
+     * @param  array<int, array{charge_item_id: int|null, amount: string, settlement_amount: string}>  $pivots
      * @param  array<int, int>  $billed
      * @param  array<int, int>  $paid
-     * @return Collection<int, array<string, mixed>>
+     * @return Collection<int, non-empty-array<string, mixed>>
      */
-    private function classesFromEnrollments(Charge $charge, array $billed, array $paid, ?CarbonInterface $closingDate): Collection
+    private function classesFromEnrollments(Charge $charge, array $pivots, array $billed, array $paid, ?CarbonInterface $closingDate): Collection
     {
         $enrollments = $charge->enrollments;
 
@@ -170,7 +168,7 @@ class ChargeReportBuilder
             return collect([$this->emptyClass($charge->course, $charge->schoolClass, Money::toCents($charge->charged_value))]);
         }
 
-        return $enrollments->groupBy('school_class_id')->map(function (Collection $group) use ($billed, $paid, $closingDate): array {
+        return $enrollments->groupBy('school_class_id')->map(function (Collection $group) use ($pivots, $billed, $paid, $closingDate): array {
             /** @var Enrollment $first */
             $first = $group->first();
             $schoolClass = $first->schoolClass;
@@ -181,8 +179,8 @@ class ChargeReportBuilder
                 $enrollment,
                 null,
                 $this->statusAt($enrollment, $closingDate),
-                (string) ($enrollment->pivot->amount ?? '0'),
-                (string) ($enrollment->pivot->settlement_amount ?? '0'),
+                $pivots[$enrollment->id]['amount'] ?? '0',
+                $pivots[$enrollment->id]['settlement_amount'] ?? '0',
                 $perStudentCents,
                 $billed,
                 $paid,
@@ -203,7 +201,7 @@ class ChargeReportBuilder
     }
 
     /**
-     * @return array<string, mixed>
+     * @return non-empty-array<string, mixed>
      */
     private function emptyClass(Course $course, SchoolClass $schoolClass, int $amountCents): array
     {
@@ -257,13 +255,13 @@ class ChargeReportBuilder
      * Cada aluno uma vez, com todos os cursos dele nesta cobrança (um
      * aluno pode estar em mais de um curso da instituição).
      *
-     * @param  Collection<int, array<string, mixed>>  $classes
-     * @return list<array<string, mixed>>
+     * @param  Collection<int, non-empty-array<string, mixed>>  $classes
+     * @return array<int, array<string, mixed>>
      */
     private function studentSummary(Collection $classes): array
     {
         return $classes
-            ->flatMap(fn (array $class) => collect($class['students'])->map(fn (array $student) => [...$student, 'course' => $class['course']]))
+            ->flatMap(fn (array $class): array => array_map(fn (array $student): array => [...$student, 'course' => $class['course']], $class['students']))
             ->groupBy('student_id')
             ->map(fn (Collection $rows) => [
                 'student_id' => $rows->first()['student_id'],
@@ -277,6 +275,26 @@ class ChargeReportBuilder
             ->all();
     }
 
+    /**
+     * Parte de cada aluno nesta cobrança (charge_enrollment), por matrícula.
+     *
+     * @return array<int, array{charge_item_id: int|null, amount: string, settlement_amount: string}>
+     */
+    private function pivotRows(Charge $charge): array
+    {
+        $rows = [];
+
+        foreach (DB::table('charge_enrollment')->where('charge_id', $charge->id)->get(['enrollment_id', 'charge_item_id', 'amount', 'settlement_amount']) as $row) {
+            $rows[(int) $row->enrollment_id] = [
+                'charge_item_id' => $row->charge_item_id !== null ? (int) $row->charge_item_id : null,
+                'amount' => (string) ($row->amount ?? '0'),
+                'settlement_amount' => (string) ($row->settlement_amount ?? '0'),
+            ];
+        }
+
+        return $rows;
+    }
+
     private function statusAt(Enrollment $enrollment, ?CarbonInterface $closingDate): string
     {
         $status = $closingDate ? EnrollmentStatusTimeline::statusOn($enrollment, $closingDate) : $enrollment->status;
@@ -287,7 +305,7 @@ class ChargeReportBuilder
     /**
      * Cobrado de cada aluno até esta cobrança (inclusive), em cobranças não canceladas.
      *
-     * @param  list<int>  $enrollmentIds
+     * @param  array<int, int>  $enrollmentIds
      * @return array<int, int>
      */
     private function billedFractions(array $enrollmentIds, int $upToChargeId): array
@@ -298,7 +316,7 @@ class ChargeReportBuilder
     }
 
     /**
-     * @param  list<int>  $enrollmentIds
+     * @param  array<int, int>  $enrollmentIds
      * @return array<int, int>
      */
     private function paidFractions(array $enrollmentIds): array
@@ -308,7 +326,7 @@ class ChargeReportBuilder
     }
 
     /**
-     * @param  list<int>  $enrollmentIds
+     * @param  array<int, int>  $enrollmentIds
      * @return array<int, int>
      */
     private function sumByEnrollment(array $enrollmentIds, callable $scope): array

@@ -72,7 +72,12 @@ const canManage = computed(() =>
                             Recalcular
                         </Button>
                     </Form>
-                    <Button as-child size="sm" variant="link" class="text-red-900 dark:text-red-100">
+                    <Button
+                        as-child
+                        size="sm"
+                        variant="link"
+                        class="text-red-900 dark:text-red-100"
+                    >
                         <Link :href="edit(charge)">Ver detalhes</Link>
                     </Button>
                 </div>

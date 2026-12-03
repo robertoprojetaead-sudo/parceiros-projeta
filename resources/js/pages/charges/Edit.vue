@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Form, Head, Link, usePage } from '@inertiajs/vue3';
-import { FileDown } from 'lucide-vue-next';
+import { FileDown } from '@lucide/vue';
 import { computed } from 'vue';
 import ChargeController from '@/actions/App/Http/Controllers/ChargeController';
 import Heading from '@/components/Heading.vue';

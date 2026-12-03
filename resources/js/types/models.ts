@@ -169,7 +169,7 @@ export type ChargeAsaasStatus = 'pending' | 'paid' | 'overdue' | 'cancelled';
 
 export type PartnerOption = { id: number; name: string };
 
-export type ChargeHistoryAction = 'edited' | 'cancelled';
+export type ChargeHistoryAction = 'edited' | 'cancelled' | 'recalculated';
 
 export type ChargeHistory = {
     id: number;
