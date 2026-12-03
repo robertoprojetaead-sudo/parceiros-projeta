@@ -449,10 +449,12 @@ function paginationLabel(label: string): string {
                                     {{ row.competence }}
                                 </Link>
                             </TableCell>
-                            <TableCell class="font-medium">
+                            <TableCell
+                                class="max-w-48 font-medium whitespace-normal"
+                            >
                                 {{ row.partner }}
                             </TableCell>
-                            <TableCell>
+                            <TableCell class="max-w-52 whitespace-normal">
                                 {{ row.course }}
                                 <div class="text-xs text-muted-foreground">
                                     {{ row.school_class }} · {{ row.type }}
@@ -535,11 +537,15 @@ function paginationLabel(label: string): string {
                                     {{ row.competence }}
                                 </Link>
                             </TableCell>
-                            <TableCell class="font-medium">
+                            <TableCell
+                                class="max-w-48 font-medium whitespace-normal"
+                            >
                                 {{ row.student }}
                             </TableCell>
-                            <TableCell>{{ row.partner }}</TableCell>
-                            <TableCell>
+                            <TableCell class="max-w-48 whitespace-normal">
+                                {{ row.partner }}
+                            </TableCell>
+                            <TableCell class="max-w-52 whitespace-normal">
                                 {{ row.course }}
                                 <div class="text-xs text-muted-foreground">
                                     {{ row.school_class }}
