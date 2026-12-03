@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Form, Head, Link, usePage } from '@inertiajs/vue3';
+import { FileDown } from '@lucide/vue';
 import { computed } from 'vue';
 import ChargeController from '@/actions/App/Http/Controllers/ChargeController';
 import Heading from '@/components/Heading.vue';
@@ -66,6 +67,7 @@ const statusVariants: Record<
 const historyActionLabels: Record<string, string> = {
     edited: 'Editada',
     cancelled: 'Cancelada',
+    recalculated: 'Recalculada',
 };
 
 const page = usePage();
@@ -151,7 +153,26 @@ const canEdit = computed(() => canEditOrCancel.value && !isHeld.value);
                     Valor zerado: não há boleto a enviar. Cancele a cobrança se
                     estiver correto.
                 </span>
+                <Form
+                    v-bind="ChargeController.recalculate.form(charge)"
+                    v-slot="{ processing }"
+                >
+                    <Button
+                        type="submit"
+                        variant="outline"
+                        class="border-red-300 bg-white text-red-900 hover:bg-red-100 dark:border-red-800 dark:bg-transparent dark:text-red-100 dark:hover:bg-red-900/40"
+                        :disabled="processing"
+                    >
+                        <Spinner v-if="processing" />
+                        Recalcular
+                    </Button>
+                </Form>
             </div>
+            <p v-if="canManage" class="text-xs opacity-80">
+                Para corrigir: ajuste o status das matrículas na turma (com a
+                data efetiva) e clique em Recalcular. Este boleto é cancelado e
+                a competência é fechada de novo com os dados corrigidos.
+            </p>
         </div>
 
         <div
@@ -262,7 +283,15 @@ const canEdit = computed(() => canEditOrCancel.value && !isHeld.value);
                             </td>
                             <td class="p-2">{{ item.active_count }}</td>
                             <td class="p-2">{{ item.entries_count }}</td>
-                            <td class="p-2">{{ item.exits_count }}</td>
+                            <td class="p-2">
+                                {{ item.exits_count }}
+                                <div
+                                    v-if="item.on_hold_exits_count"
+                                    class="text-xs text-muted-foreground"
+                                >
+                                    {{ item.on_hold_exits_count }} trancado(s)
+                                </div>
+                            </td>
                             <td class="p-2 text-right">
                                 {{ formatCurrency(item.installment_amount) }}
                             </td>
@@ -276,6 +305,15 @@ const canEdit = computed(() => canEditOrCancel.value && !isHeld.value);
                     </tbody>
                 </table>
             </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+            <Button as-child variant="outline">
+                <a :href="ChargeController.report.url(charge)">
+                    <FileDown />
+                    Baixar relatório (PDF)
+                </a>
+            </Button>
         </div>
 
         <div v-if="canManage && !isHeld" class="flex flex-wrap gap-2">

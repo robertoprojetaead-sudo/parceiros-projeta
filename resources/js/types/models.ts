@@ -169,7 +169,7 @@ export type ChargeAsaasStatus = 'pending' | 'paid' | 'overdue' | 'cancelled';
 
 export type PartnerOption = { id: number; name: string };
 
-export type ChargeHistoryAction = 'edited' | 'cancelled';
+export type ChargeHistoryAction = 'edited' | 'cancelled' | 'recalculated';
 
 export type ChargeHistory = {
     id: number;
@@ -199,6 +199,7 @@ export type ChargeItem = {
     active_count: number;
     entries_count: number;
     exits_count: number;
+    on_hold_exits_count: number;
     installment_amount: string;
     settlement_amount: string;
     amount: string;
@@ -222,6 +223,8 @@ export type Charge = {
     due_date: string | null;
     asaas_charge_id: string | null;
     boleto_url: string | null;
+    asaas_description?: string | null;
+    report_sent_at?: string | null;
     asaas_status: ChargeAsaasStatus;
     created_by: number | null;
     active_count?: number | null;

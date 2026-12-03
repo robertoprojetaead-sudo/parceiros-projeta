@@ -19,3 +19,4 @@ require __DIR__.'/students.php';
 require __DIR__.'/enrollments.php';
 require __DIR__.'/certificates.php';
 require __DIR__.'/charges.php';
+require __DIR__.'/reports.php';

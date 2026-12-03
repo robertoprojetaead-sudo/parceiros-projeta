@@ -107,6 +107,14 @@ class CloseMonthlyCompetencies extends Command
                 $held[] = [...$row, 'reason' => implode(' ', $result->charge->hold_reasons ?? [])];
             } else {
                 $closed[] = $row;
+
+                if ($result->charge->report_sent_at === null) {
+                    $failed[] = [
+                        'partner' => $partner->name,
+                        'schoolClass' => 'Boleto da instituição',
+                        'reason' => 'Boleto enviado ao Asaas, mas o e-mail com o boleto e o relatório não chegou à instituição. Use "Reenviar" na cobrança.',
+                    ];
+                }
             }
         }
 

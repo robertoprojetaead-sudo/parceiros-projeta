@@ -3,6 +3,7 @@ import { Link, usePage } from '@inertiajs/vue3';
 import {
     Award,
     CalendarDays,
+    ChartColumn,
     GraduationCap,
     Handshake,
     LayoutGrid,
@@ -32,6 +33,7 @@ import { index as chargesIndex } from '@/routes/charges';
 import { index as classesIndex } from '@/routes/classes';
 import { index as coursesIndex } from '@/routes/courses';
 import { index as partnersIndex } from '@/routes/partners';
+import { index as reportsIndex } from '@/routes/reports';
 import { index as studentsIndex } from '@/routes/students';
 import { index as usersIndex } from '@/routes/users';
 import type { NavItem } from '@/types';
@@ -102,6 +104,11 @@ const navGroups = computed<NavGroup[]>(() => {
             title: 'Cobranças',
             href: chargesIndex(),
             icon: Wallet,
+        });
+        financeiro.push({
+            title: 'Relatórios',
+            href: reportsIndex(),
+            icon: ChartColumn,
         });
     }
 

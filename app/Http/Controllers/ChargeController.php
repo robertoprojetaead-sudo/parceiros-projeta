@@ -20,12 +20,16 @@ use App\Models\Enrollment;
 use App\Models\Partner;
 use App\Models\SchoolClass;
 use App\Services\Asaas\AsaasClient;
+use App\Services\Billing\BillingCalculator;
 use App\Services\Billing\Money;
 use App\Services\Charges\AsaasCustomerResolver;
+use App\Services\Charges\AsaasDescription;
 use App\Services\Charges\ChargeNotifier;
 use App\Services\Charges\MonthlyChargeGenerator;
+use App\Services\Reports\ChargeReportPdf;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -246,6 +250,55 @@ class ChargeController extends Controller
     }
 
     /**
+     * Relatório em PDF da cobrança (o mesmo anexado ao e-mail do boleto).
+     */
+    public function report(Charge $charge, ChargeReportPdf $pdf): HttpResponse
+    {
+        $this->authorize('view', $charge);
+
+        return response($pdf->render($charge), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="'.$pdf->filename($charge).'"',
+        ]);
+    }
+
+    /**
+     * "Recalcular" um boleto retido depois de corrigir as matrículas da
+     * turma: cancela o retido e fecha a competência de novo (ver
+     * MonthlyChargeGenerator::recalculate()).
+     */
+    public function recalculate(Request $request, Charge $charge): RedirectResponse
+    {
+        $this->authorize('update', $charge);
+
+        if (! $charge->isAwaitingRelease() || $charge->school_class_id !== null || $charge->type !== ChargeType::Monthly) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => 'Só um boleto mensal retido pode ser recalculado.']);
+
+            return back();
+        }
+
+        try {
+            $result = $this->monthlyChargeGenerator->recalculate($charge, $request->user()->id);
+        } catch (AsaasApiException|MonthlyChargeAlreadyClosedException $exception) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => $exception->getMessage() ?: 'Não foi possível recalcular o boleto.']);
+
+            return back();
+        }
+
+        if (! $result->charge) {
+            Inertia::flash('toast', ['type' => 'success', 'message' => 'Boleto recalculado: não há nada a cobrar nesta competência, então nenhum boleto foi gerado.']);
+
+            return to_route('charges.index');
+        }
+
+        Inertia::flash('toast', $result->charge->isAwaitingRelease()
+            ? ['type' => 'error', 'message' => 'Boleto recalculado, mas continua retido. Confira o novo motivo.']
+            : ['type' => 'success', 'message' => 'Boleto recalculado e enviado ao Asaas.']);
+
+        return to_route('charges.edit', $result->charge);
+    }
+
+    /**
      * Modalidade "à vista" — cobrança nasce direto da matrícula, antes de
      * existir certificado. O certificado só passa a ser solicitável depois
      * que essa cobrança estiver paga (ver CertificateController::store()).
@@ -301,7 +354,7 @@ class ChargeController extends Controller
                 $customerId,
                 $chargedValue,
                 $dueDate,
-                "Certificação — {$course->name}",
+                $description = AsaasDescription::single($course->id, $enrollment->school_class_id, 1, BillingCalculator::amountPerStudent(Money::toCents($course->total_value), $course->certification_percentage), Money::toCents((string) $chargedValue)),
                 "enrollment:{$enrollment->id}",
             );
         } catch (AsaasApiException $exception) {
@@ -322,6 +375,7 @@ class ChargeController extends Controller
             'due_date' => $dueDate,
             'asaas_charge_id' => $payment['id'],
             'boleto_url' => $payment['invoiceUrl'] ?? $payment['bankSlipUrl'] ?? null,
+            'asaas_description' => $description,
             'asaas_status' => ChargeAsaasStatus::Pending,
             'created_by' => $request->user()->id,
         ]);
@@ -458,7 +512,7 @@ class ChargeController extends Controller
                 $customerId,
                 $chargedValue,
                 $dueDate,
-                "Certificação — {$course->name} ({$enrollments->count()} alunos)",
+                $description = AsaasDescription::single($course->id, $schoolClass->id, $enrollments->count(), BillingCalculator::amountPerStudent(Money::toCents($course->total_value), $course->certification_percentage), Money::toCents((string) $chargedValue)),
                 'school-class:'.$schoolClass->id.':group:'.$enrollments->pluck('id')->sort()->implode('-'),
             );
         } catch (AsaasApiException $exception) {
@@ -467,7 +521,7 @@ class ChargeController extends Controller
             return back();
         }
 
-        $charge = DB::transaction(function () use ($partner, $course, $schoolClass, $baseValue, $percentage, $chargedValue, $dueDate, $payment, $request, $enrollments): Charge {
+        $charge = DB::transaction(function () use ($partner, $course, $schoolClass, $baseValue, $percentage, $chargedValue, $dueDate, $payment, $request, $enrollments, $description): Charge {
             $charge = Charge::create([
                 'partner_id' => $partner->id,
                 'course_id' => $course->id,
@@ -479,6 +533,7 @@ class ChargeController extends Controller
                 'due_date' => $dueDate,
                 'asaas_charge_id' => $payment['id'],
                 'boleto_url' => $payment['invoiceUrl'] ?? $payment['bankSlipUrl'] ?? null,
+                'asaas_description' => $description,
                 'asaas_status' => ChargeAsaasStatus::Pending,
                 'created_by' => $request->user()->id,
             ]);
