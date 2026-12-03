@@ -1,0 +1,183 @@
+services:
+    # PHP (via php artisan serve) + Node/Composer already baked in — imagem oficial do Sail.
+    laravel.test:
+        build:
+            context: './vendor/laravel/sail/runtimes/8.3'
+            dockerfile: Dockerfile
+            args:
+                WWWGROUP: '${WWWGROUP}'
+        image: 'sail-8.3/app'
+        extra_hosts:
+            - 'host.docker.internal:host-gateway'
+        ports:
+            - '${APP_PORT:-80}:80'
+        environment:
+            WWWUSER: '${WWWUSER}'
+            LARAVEL_SAIL: 1
+            XDEBUG_MODE: '${SAIL_XDEBUG_MODE:-off}'
+            XDEBUG_CONFIG: '${SAIL_XDEBUG_CONFIG:-client_host=host.docker.internal}'
+            IGNITION_LOCAL_SITES_PATH: '${PWD}'
+        volumes:
+            - '.:/var/www/html'
+        networks:
+            - sail
+        depends_on:
+            pgsql:
+                condition: service_healthy
+            mailpit:
+                condition: service_started
+            migrate:
+                condition: service_completed_successfully
+
+    # Roda uma vez por "up": garante .env, APP_KEY e o banco migrado antes de qualquer
+    # outro serviço iniciar. Sai (exit 0) assim que termina, não fica em pé.
+    migrate:
+        build:
+            context: './vendor/laravel/sail/runtimes/8.3'
+            dockerfile: Dockerfile
+            args:
+                WWWGROUP: '${WWWGROUP}'
+        image: 'sail-8.3/app'
+        environment:
+            WWWUSER: '${WWWUSER}'
+            LARAVEL_SAIL: 1
+        volumes:
+            - '.:/var/www/html'
+        networks:
+            - sail
+        depends_on:
+            pgsql:
+                condition: service_healthy
+        command:
+            - bash
+            - -c
+            - |
+                set -e
+                [ -d vendor ] || composer install --no-interaction --prefer-dist --optimize-autoloader
+                [ -f .env ] || cp .env.example .env
+                grep -q '^APP_KEY=base64' .env || php artisan key:generate --force
+                php artisan migrate --force
+
+    # Worker de fila — pronto para os jobs de webhook do Asaas / geração de PDF de
+    # certificado que ainda vão aparecer; hoje só fica ocioso se nada for despachado.
+    queue:
+        build:
+            context: './vendor/laravel/sail/runtimes/8.3'
+            dockerfile: Dockerfile
+            args:
+                WWWGROUP: '${WWWGROUP}'
+        image: 'sail-8.3/app'
+        environment:
+            WWWUSER: '${WWWUSER}'
+            LARAVEL_SAIL: 1
+        volumes:
+            - '.:/var/www/html'
+        networks:
+            - sail
+        depends_on:
+            migrate:
+                condition: service_completed_successfully
+        command: ['php', 'artisan', 'queue:work', '--tries=3', '--backoff=3']
+        restart: unless-stopped
+
+    # Loop do Laravel Scheduler — dispara routes/console.php (ex.: fechamento
+    # automático de competência mensal, dia 3 às 02h). Sem isso os `Schedule::`
+    # declarados nunca rodam.
+    scheduler:
+        build:
+            context: './vendor/laravel/sail/runtimes/8.3'
+            dockerfile: Dockerfile
+            args:
+                WWWGROUP: '${WWWGROUP}'
+        image: 'sail-8.3/app'
+        environment:
+            WWWUSER: '${WWWUSER}'
+            LARAVEL_SAIL: 1
+        volumes:
+            - '.:/var/www/html'
+        networks:
+            - sail
+        depends_on:
+            migrate:
+                condition: service_completed_successfully
+        command: ['php', 'artisan', 'schedule:work']
+        restart: unless-stopped
+
+    # Vite em modo dev (HMR) — mesma imagem, mas com Node no comando em vez do PHP.
+    vite:
+        build:
+            context: './vendor/laravel/sail/runtimes/8.3'
+            dockerfile: Dockerfile
+            args:
+                WWWGROUP: '${WWWGROUP}'
+        image: 'sail-8.3/app'
+        environment:
+            WWWUSER: '${WWWUSER}'
+            LARAVEL_SAIL: 1
+        ports:
+            - '${VITE_PORT:-5173}:${VITE_PORT:-5173}'
+        volumes:
+            - '.:/var/www/html'
+        networks:
+            - sail
+        command: ['bash', '-c', 'npm install --no-audit --no-fund && npm run dev']
+        restart: unless-stopped
+
+    pgsql:
+        image: 'postgres:18-alpine'
+        ports:
+            - '${FORWARD_DB_PORT:-5432}:5432'
+        environment:
+            PGPASSWORD: '${DB_PASSWORD:-secret}'
+            POSTGRES_DB: '${DB_DATABASE}'
+            POSTGRES_USER: '${DB_USERNAME}'
+            POSTGRES_PASSWORD: '${DB_PASSWORD:-secret}'
+        volumes:
+            - 'sail-pgsql:/var/lib/postgresql'
+            - './vendor/laravel/sail/database/pgsql/create-testing-database.sql:/docker-entrypoint-initdb.d/10-create-testing-database.sql'
+        networks:
+            - sail
+        healthcheck:
+            test:
+                - CMD
+                - pg_isready
+                - '-q'
+                - '-d'
+                - '${DB_DATABASE}'
+                - '-U'
+                - '${DB_USERNAME}'
+            retries: 3
+            timeout: 5s
+
+    mailpit:
+        image: 'axllent/mailpit:latest'
+        ports:
+            - '${FORWARD_MAILPIT_PORT:-1025}:1025'
+            - '${FORWARD_MAILPIT_DASHBOARD_PORT:-8025}:8025'
+        networks:
+            - sail
+
+    # Túnel público para o laravel.test local — usado para receber webhooks do
+    # Asaas em desenvolvimento. Opt-in: só sobe com `docker compose --profile
+    # tunnel up`. Inspector/UI do ngrok fica em NGROK_WEB_PORT (padrão 4040).
+    ngrok:
+        image: 'ngrok/ngrok:latest'
+        restart: unless-stopped
+        command: ['http', 'http://laravel.test:80', '--log=stdout']
+        environment:
+            NGROK_AUTHTOKEN: '${NGROK_AUTHTOKEN:-}'
+        ports:
+            - '${NGROK_WEB_PORT:-4040}:4040'
+        networks:
+            - sail
+        depends_on:
+            laravel.test:
+                condition: service_started
+        profiles:
+            - tunnel
+networks:
+    sail:
+        driver: bridge
+volumes:
+    sail-pgsql:
+        driver: local
