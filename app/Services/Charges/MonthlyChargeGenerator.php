@@ -3,6 +3,9 @@
 namespace App\Services\Charges;
 
 use App\Enums\ChargeAsaasStatus;
+use App\Enums\ChargeHistoryAction;
+use App\Enums\ChargeItemMovementType;
+use App\Enums\EnrollmentStatus;
 use App\Enums\ChargeType;
 use App\Enums\SchoolClassStatus;
 use App\Exceptions\AsaasApiException;
@@ -11,6 +14,7 @@ use App\Exceptions\MissingSchoolClassDurationException;
 use App\Exceptions\MonthlyChargeAlreadyClosedException;
 use App\Exceptions\NoBillableEnrollmentsException;
 use App\Models\Charge;
+use App\Models\ChargeHistory;
 use App\Models\ChargeItem;
 use App\Models\Enrollment;
 use App\Models\Partner;
@@ -159,6 +163,33 @@ class MonthlyChargeGenerator
         return $charge;
     }
 
+    /**
+     * "Recalcular" um boleto retido depois de corrigir as matrículas: cancela
+     * o retido (nunca foi ao Asaas, então não há estorno) e fecha a
+     * competência da instituição de novo com os dados atuais. O novo boleto
+     * passa pela regra de retenção outra vez. Se o novo fechamento falhar
+     * (ex.: Asaas fora do ar), tudo volta atrás e o retido continua valendo.
+     *
+     * @throws AsaasApiException
+     * @throws MonthlyChargeAlreadyClosedException
+     */
+    public function recalculate(Charge $charge, int $recalculatedBy): MonthlyClosingResult
+    {
+        return DB::transaction(function () use ($charge, $recalculatedBy): MonthlyClosingResult {
+            $charge->update(['asaas_status' => ChargeAsaasStatus::Cancelled]);
+
+            ChargeHistory::create([
+                'charge_id' => $charge->id,
+                'user_id' => $recalculatedBy,
+                'action' => ChargeHistoryAction::Recalculated,
+                'previous_charged_value' => $charge->charged_value,
+                'previous_due_date' => $charge->due_date,
+            ]);
+
+            return $this->generateForPartner($charge->partner, $charge->reference_month, $recalculatedBy);
+        });
+    }
+
     public function consolidatedChargeFor(Partner $partner, CarbonInterface $referenceMonth): ?Charge
     {
         return Charge::query()
@@ -266,6 +297,17 @@ class MonthlyChargeGenerator
             return MonthlyClosingResult::NO_BILLABLE_ENROLLMENTS;
         }
 
+        $enrollmentsById = $schoolClass->enrollments->keyBy('id');
+        $movements = [];
+
+        foreach (array_diff($activeIds, $previousActiveIds) as $enrollmentId) {
+            $movements[] = ['enrollment_id' => $enrollmentId, 'movement' => ChargeItemMovementType::Entry, 'status_at_close' => EnrollmentStatusTimeline::statusOn($enrollmentsById[$enrollmentId], $monthEnd)];
+        }
+
+        foreach (array_diff($previousActiveIds, $activeIds) as $enrollmentId) {
+            $movements[] = ['enrollment_id' => $enrollmentId, 'movement' => ChargeItemMovementType::Exit, 'status_at_close' => EnrollmentStatusTimeline::statusOn($enrollmentsById[$enrollmentId], $monthEnd)];
+        }
+
         $course = $schoolClass->course;
         $courseValueCents = Money::toCents($course->total_value);
         $perStudentCents = BillingCalculator::amountPerStudent($courseValueCents, $course->certification_percentage);
@@ -300,6 +342,8 @@ class MonthlyChargeGenerator
             'activeIds' => $activeIds,
             'entries' => count(array_diff($activeIds, $previousActiveIds)),
             'exits' => count(array_diff($previousActiveIds, $activeIds)),
+            'onHoldExits' => count(array_filter($movements, fn (array $movement): bool => $movement['movement'] === ChargeItemMovementType::Exit && $movement['status_at_close'] === EnrollmentStatus::OnHold)),
+            'movements' => $movements,
             'installmentCents' => $installmentCents,
             'settlementCents' => $settlementCents,
             'installmentShares' => $installmentShares,
@@ -359,7 +403,11 @@ class MonthlyChargeGenerator
             : ($baseCents > 0 ? round($installmentCents * 100 / $baseCents, 2) : 0.0);
 
         [$previousCents, $previousActiveCount] = $this->previousMonth($partner, $referenceMonth);
-        $holdReasons = $this->holdPolicy->reasons($totalCents, $activeCount, $previousCents, $previousActiveCount);
+        $holdReasons = $this->holdPolicy->reasons($totalCents, $activeCount, $previousCents, $previousActiveCount, [
+            'entries' => array_sum(array_column($lines, 'entries')),
+            'exits' => array_sum(array_column($lines, 'exits')),
+            'on_hold_exits' => array_sum(array_column($lines, 'onHoldExits')),
+        ]);
 
         try {
             return DB::transaction(function () use ($partner, $referenceMonth, $lines, $createdBy, $totalCents, $settlementCents, $baseCents, $activeCount, $courseIds, $appliedPercentage, $previousCents, $previousActiveCount, $holdReasons): Charge {
@@ -396,6 +444,7 @@ class MonthlyChargeGenerator
                         'active_count' => count($line['activeIds']),
                         'entries_count' => $line['entries'],
                         'exits_count' => $line['exits'],
+                        'on_hold_exits_count' => $line['onHoldExits'],
                         'installment_amount' => $line['installmentCents'] / 100,
                         'settlement_amount' => $line['settlementCents'] / 100,
                         'amount' => ($line['installmentCents'] + $line['settlementCents']) / 100,
@@ -415,6 +464,10 @@ class MonthlyChargeGenerator
                     }
 
                     $charge->enrollments()->attach($pivot);
+
+                    foreach ($line['movements'] as $movement) {
+                        $item->movements()->create($movement);
+                    }
                 }
 
                 return $charge;

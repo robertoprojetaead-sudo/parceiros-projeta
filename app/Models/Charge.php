@@ -37,16 +37,18 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $due_date
  * @property string|null $asaas_charge_id
  * @property string|null $boleto_url
+ * @property string|null $asaas_description
  * @property ChargeAsaasStatus $asaas_status
  * @property Carbon|null $held_at
  * @property array<int, string>|null $hold_reasons
  * @property Carbon|null $released_at
  * @property int|null $released_by
+ * @property Carbon|null $report_sent_at
  * @property int|null $created_by
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
-#[Fillable(['partner_id', 'course_id', 'school_class_id', 'enrollment_id', 'type', 'reference_month', 'base_value', 'applied_percentage', 'charged_value', 'due_date', 'asaas_charge_id', 'boleto_url', 'asaas_status', 'created_by', 'active_count', 'settlement_amount', 'previous_charged_value', 'previous_active_count', 'held_at', 'hold_reasons', 'released_at', 'released_by'])]
+#[Fillable(['partner_id', 'course_id', 'school_class_id', 'enrollment_id', 'type', 'reference_month', 'base_value', 'applied_percentage', 'charged_value', 'due_date', 'asaas_charge_id', 'boleto_url', 'asaas_status', 'created_by', 'active_count', 'settlement_amount', 'previous_charged_value', 'previous_active_count', 'held_at', 'hold_reasons', 'released_at', 'released_by', 'asaas_description', 'report_sent_at'])]
 class Charge extends Model
 {
     /** @use HasFactory<ChargeFactory> */
@@ -67,6 +69,7 @@ class Charge extends Model
             'held_at' => 'datetime',
             'hold_reasons' => 'array',
             'released_at' => 'datetime',
+            'report_sent_at' => 'datetime',
         ];
     }
 

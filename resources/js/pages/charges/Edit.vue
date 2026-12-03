@@ -66,6 +66,7 @@ const statusVariants: Record<
 const historyActionLabels: Record<string, string> = {
     edited: 'Editada',
     cancelled: 'Cancelada',
+    recalculated: 'Recalculada',
 };
 
 const page = usePage();
@@ -151,7 +152,26 @@ const canEdit = computed(() => canEditOrCancel.value && !isHeld.value);
                     Valor zerado: não há boleto a enviar. Cancele a cobrança se
                     estiver correto.
                 </span>
+                <Form
+                    v-bind="ChargeController.recalculate.form(charge)"
+                    v-slot="{ processing }"
+                >
+                    <Button
+                        type="submit"
+                        variant="outline"
+                        class="border-red-300 bg-white text-red-900 hover:bg-red-100 dark:border-red-800 dark:bg-transparent dark:text-red-100 dark:hover:bg-red-900/40"
+                        :disabled="processing"
+                    >
+                        <Spinner v-if="processing" />
+                        Recalcular
+                    </Button>
+                </Form>
             </div>
+            <p v-if="canManage" class="text-xs opacity-80">
+                Para corrigir: ajuste o status das matrículas na turma (com a
+                data efetiva) e clique em Recalcular. Este boleto é cancelado e
+                a competência é fechada de novo com os dados corrigidos.
+            </p>
         </div>
 
         <div

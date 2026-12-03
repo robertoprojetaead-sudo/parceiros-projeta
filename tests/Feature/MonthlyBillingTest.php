@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\ChargeAsaasStatus;
+use App\Enums\ChargeHistoryAction;
 use App\Enums\EnrollmentStatus;
 use App\Mail\ChargeGeneratedMail;
 use App\Mail\MonthlyCompetenciesReportMail;
@@ -347,16 +348,154 @@ test('a big variation without 3 students of difference is not held', function ()
     expect(consolidatedCharge($partner, '2027-02')->isAwaitingRelease())->toBeFalse();
 });
 
-test('the hold policy holds a zero boleto and respects the configured limits', function () {
+test('the hold policy holds a zero boleto and measures the variation in students, not in value', function () {
     $policy = app(ChargeHoldPolicy::class);
 
     expect($policy->reasons(0, 0, 5000, 5))->not->toBeEmpty()
         ->and($policy->reasons(8000, 8, null, null))->toBeEmpty()
-        ->and($policy->reasons(6500, 8, 5000, 5))->not->toBeEmpty()
-        ->and($policy->reasons(6400, 8, 5000, 5))->toBeEmpty();
+        // 10 → 13 alunos: 30% e 3 de diferença.
+        ->and($policy->reasons(6500, 13, 5000, 10))->not->toBeEmpty()
+        // 10 → 12 alunos: só 2 de diferença.
+        ->and($policy->reasons(6500, 12, 5000, 10))->toBeEmpty()
+        // 11 → 14 alunos: 3 de diferença, mas 27%.
+        ->and($policy->reasons(6500, 14, 5000, 11))->toBeEmpty()
+        // Valor triplica (acerto final), mesmos alunos: não retém.
+        ->and($policy->reasons(15000, 10, 5000, 10))->toBeEmpty();
 
     config(['services.billing.hold_variation_percent' => 50]);
-    expect($policy->reasons(6500, 8, 5000, 5))->toBeEmpty();
+    expect($policy->reasons(6500, 13, 5000, 10))->toBeEmpty();
+});
+
+test('locked students count as exits and are shown separately in the hold reason', function () {
+    userWithRole('Financeiro');
+    $partner = Partner::factory()->create();
+    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(10)->create([
+        'course_id' => monthlyCourse($partner, 1000, 10)->id,
+        'start_date' => '2027-01-01',
+    ]);
+    $enrollments = collect(range(1, 10))->map(fn () => enroll($schoolClass, '2027-01-02'));
+    closeCompetence('2027-01');
+
+    $enrollments->take(3)->each(fn ($enrollment) => changeStatus($enrollment, EnrollmentStatus::OnHold, '2027-02-10'));
+    changeStatus($enrollments[3], EnrollmentStatus::DroppedOut, '2027-02-12');
+    closeCompetence('2027-02');
+
+    $held = consolidatedCharge($partner, '2027-02');
+    $item = $held->items->first();
+
+    expect($held->isAwaitingRelease())->toBeTrue()
+        ->and($held->hold_reasons[0])->toContain('Variação de 40,0% nos alunos ativos')
+        ->and($held->hold_reasons[0])->toContain('Saídas: 4 (evadidos: 1, trancados: 3)')
+        ->and($item->exits_count)->toBe(4)
+        ->and($item->on_hold_exits_count)->toBe(3)
+        ->and($item->movements)->toHaveCount(4)
+        ->and($item->movements->where('status_at_close', EnrollmentStatus::OnHold))->toHaveCount(3);
+
+    // Destrancar conta como entrada no mês seguinte.
+    $this->actingAs(userWithRole('Financeiro'))->post(route('charges.release', $held));
+    changeStatus($enrollments[0], EnrollmentStatus::Active, '2027-03-05');
+    closeCompetence('2027-03');
+
+    $march = consolidatedCharge($partner, '2027-03')->items->first();
+    expect($march->entries_count)->toBe(1)
+        ->and($march->movements->first()->enrollment_id)->toBe($enrollments[0]->id);
+});
+
+test('the final settlement month is not held just because the value goes up', function () {
+    $partner = Partner::factory()->create();
+    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(2)->create([
+        'course_id' => monthlyCourse($partner, 1000, 10)->id,
+        'start_date' => '2027-01-01',
+    ]);
+    collect(range(1, 12))->each(fn () => enroll($schoolClass, '2027-01-02'));
+    closeCompetence('2027-01');
+
+    // 12 → 15 alunos (25%) no último mês: o acerto cobra o valor inteiro dos
+    // 3 novos e o boleto sobe 50% (R$ 600 → R$ 900), mas os alunos não
+    // variam 30%: não retém.
+    collect(range(1, 3))->each(fn () => enroll($schoolClass, '2027-02-02'));
+    closeCompetence('2027-02');
+
+    $charge = consolidatedCharge($partner, '2027-02');
+    expect($charge->charged_value)->toBe('900.00')
+        ->and($charge->isAwaitingRelease())->toBeFalse();
+});
+
+test('a held boleto can be recalculated after fixing the enrollments', function () {
+    userWithRole('Financeiro');
+    $partner = Partner::factory()->create();
+    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(10)->create([
+        'course_id' => monthlyCourse($partner, 1000, 10)->id,
+        'start_date' => '2027-01-01',
+    ]);
+    $enrollments = collect(range(1, 10))->map(fn () => enroll($schoolClass, '2027-01-02'));
+    closeCompetence('2027-01');
+
+    // Trancamento lançado por engano em 4 alunos: o boleto fica retido.
+    $enrollments->take(4)->each(fn ($enrollment) => changeStatus($enrollment, EnrollmentStatus::OnHold, '2027-02-10'));
+    closeCompetence('2027-02');
+    $held = consolidatedCharge($partner, '2027-02');
+    expect($held->isAwaitingRelease())->toBeTrue();
+
+    // O Financeiro corrige as matrículas e recalcula.
+    $enrollments->take(4)->each(fn ($enrollment) => changeStatus($enrollment, EnrollmentStatus::Active, '2027-02-10'));
+    $financeiro = userWithRole('Financeiro');
+
+    $this->actingAs(userWithRole('Consulta'))
+        ->post(route('charges.recalculate', $held))
+        ->assertForbidden();
+
+    $response = $this->actingAs($financeiro)->post(route('charges.recalculate', $held));
+
+    $held->refresh();
+    $new = Charge::query()->where('partner_id', $partner->id)->where('asaas_status', '!=', ChargeAsaasStatus::Cancelled)->whereDate('reference_month', '2027-02-01')->sole();
+    $response->assertRedirect(route('charges.edit', $new));
+
+    expect($held->asaas_status)->toBe(ChargeAsaasStatus::Cancelled)
+        ->and($held->histories()->first()->action)->toBe(ChargeHistoryAction::Recalculated)
+        ->and($new->isAwaitingRelease())->toBeFalse()
+        ->and($new->active_count)->toBe(10)
+        ->and($new->asaas_charge_id)->not->toBeNull();
+});
+
+test('a recalculation that fails at Asaas keeps the held boleto', function () {
+    userWithRole('Financeiro');
+    $partner = Partner::factory()->create();
+    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(10)->create([
+        'course_id' => monthlyCourse($partner, 1000, 10)->id,
+        'start_date' => '2027-01-01',
+    ]);
+    collect(range(1, 5))->each(fn () => enroll($schoolClass, '2027-01-02'));
+    closeCompetence('2027-01');
+    collect(range(1, 3))->each(fn () => enroll($schoolClass, '2027-02-02'));
+    closeCompetence('2027-02');
+    $held = consolidatedCharge($partner, '2027-02');
+
+    // Sem correção, o recálculo continua retido: nada vai ao Asaas.
+    $this->actingAs(userWithRole('Financeiro'))->post(route('charges.recalculate', $held));
+    $again = Charge::query()->where('partner_id', $partner->id)->awaitingRelease()->sole();
+    expect($again->id)->not->toBe($held->id)
+        ->and($again->asaas_charge_id)->toBeNull();
+
+    // Um boleto não retido não pode ser recalculado.
+    $this->actingAs(userWithRole('Financeiro'))->post(route('charges.release', $again));
+    $this->actingAs(userWithRole('Financeiro'))->post(route('charges.recalculate', $again->fresh()));
+    expect($again->fresh()->asaas_status)->toBe(ChargeAsaasStatus::Pending);
+
+    // Falha no Asaas durante o recálculo: o retido volta como estava.
+    $third = Charge::factory()->monthly()->create([
+        'partner_id' => $partner->id,
+        'course_id' => null,
+        'reference_month' => '2027-03-01',
+        'held_at' => now(),
+        'hold_reasons' => ['teste'],
+    ]);
+    $GLOBALS['asaasPaymentsFail'] = true;
+    $this->actingAs(userWithRole('Financeiro'))->post(route('charges.recalculate', $third));
+    $GLOBALS['asaasPaymentsFail'] = false;
+
+    expect($third->fresh()->isAwaitingRelease())->toBeTrue()
+        ->and($third->histories()->count())->toBe(0);
 });
 
 test('a held boleto can be cancelled without calling Asaas, and consulta cannot release it', function () {

@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
@@ -24,13 +25,14 @@ use Illuminate\Support\Carbon;
  * @property int $active_count
  * @property int $entries_count
  * @property int $exits_count
+ * @property int $on_hold_exits_count
  * @property string $installment_amount
  * @property string $settlement_amount
  * @property string $amount
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
-#[Fillable(['charge_id', 'course_id', 'school_class_id', 'month_index', 'is_final', 'course_total_value', 'applied_percentage', 'duration_months', 'per_student_value', 'active_count', 'entries_count', 'exits_count', 'installment_amount', 'settlement_amount', 'amount'])]
+#[Fillable(['charge_id', 'course_id', 'school_class_id', 'month_index', 'is_final', 'course_total_value', 'applied_percentage', 'duration_months', 'per_student_value', 'active_count', 'entries_count', 'exits_count', 'on_hold_exits_count', 'installment_amount', 'settlement_amount', 'amount'])]
 class ChargeItem extends Model
 {
     protected function casts(): array
@@ -68,5 +70,13 @@ class ChargeItem extends Model
     public function schoolClass(): BelongsTo
     {
         return $this->belongsTo(SchoolClass::class);
+    }
+
+    /**
+     * @return HasMany<ChargeItemMovement, $this>
+     */
+    public function movements(): HasMany
+    {
+        return $this->hasMany(ChargeItemMovement::class);
     }
 }

@@ -246,6 +246,42 @@ class ChargeController extends Controller
     }
 
     /**
+     * "Recalcular" um boleto retido depois de corrigir as matrículas da
+     * turma: cancela o retido e fecha a competência de novo (ver
+     * MonthlyChargeGenerator::recalculate()).
+     */
+    public function recalculate(Request $request, Charge $charge): RedirectResponse
+    {
+        $this->authorize('update', $charge);
+
+        if (! $charge->isAwaitingRelease() || $charge->school_class_id !== null || $charge->type !== ChargeType::Monthly) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => 'Só um boleto mensal retido pode ser recalculado.']);
+
+            return back();
+        }
+
+        try {
+            $result = $this->monthlyChargeGenerator->recalculate($charge, $request->user()->id);
+        } catch (AsaasApiException|MonthlyChargeAlreadyClosedException $exception) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => $exception->getMessage() ?: 'Não foi possível recalcular o boleto.']);
+
+            return back();
+        }
+
+        if (! $result->charge) {
+            Inertia::flash('toast', ['type' => 'success', 'message' => 'Boleto recalculado: não há nada a cobrar nesta competência, então nenhum boleto foi gerado.']);
+
+            return to_route('charges.index');
+        }
+
+        Inertia::flash('toast', $result->charge->isAwaitingRelease()
+            ? ['type' => 'error', 'message' => 'Boleto recalculado, mas continua retido. Confira o novo motivo.']
+            : ['type' => 'success', 'message' => 'Boleto recalculado e enviado ao Asaas.']);
+
+        return to_route('charges.edit', $result->charge);
+    }
+
+    /**
      * Modalidade "à vista" — cobrança nasce direto da matrícula, antes de
      * existir certificado. O certificado só passa a ser solicitável depois
      * que essa cobrança estiver paga (ver CertificateController::store()).
