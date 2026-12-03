@@ -254,8 +254,9 @@ test('one boleto per institution per competência sums every monthly class with 
 
     Http::assertSent(fn (ClientRequest $request) => str_contains($request->url(), '/payments')
         && $request['value'] == 50
-        && str_contains($request['description'], '2 turma(s) · 3 ativo(s)')
-        && ! str_contains($request['description'], 'Turma'));
+        && $request['description'] === 'Comp 01/2027 | Cursos 2 | Turmas 2 | Ativos 3 | Entradas 3 | Saidas 0 | Trancados 0 | Parcela 50,00 | Acerto 0,00 | Total 50,00');
+
+    expect($charge->asaas_description)->toStartWith('Comp 01/2027 | Cursos 2');
 
     Mail::assertSent(ChargeGeneratedMail::class, 2);
 

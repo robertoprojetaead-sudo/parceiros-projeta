@@ -543,39 +543,17 @@ class MonthlyChargeGenerator
             $customerId,
             (float) $charge->charged_value,
             $dueDate,
-            $this->asaasDescription($charge),
+            $description = AsaasDescription::monthly($charge),
             "partner:{$charge->partner_id}:{$charge->reference_month->format('Y-m')}",
         );
 
         $charge->update([
             'asaas_charge_id' => $payment['id'],
             'boleto_url' => $payment['invoiceUrl'] ?? $payment['bankSlipUrl'] ?? null,
+            'asaas_description' => $description,
             'due_date' => $dueDate,
         ]);
 
         $this->chargeNotifier->notifyPartner($charge);
-    }
-
-    /**
-     * Só números, sem nomes de alunos (o detalhe vai no relatório).
-     */
-    public function asaasDescription(Charge $charge): string
-    {
-        $items = $charge->items;
-
-        $description = sprintf(
-            'Certificação — competência %s · %d turma(s) · %d ativo(s) · %d entrada(s) · %d saída(s)',
-            $charge->reference_month->format('m/Y'),
-            $items->count(),
-            $items->sum('active_count'),
-            $items->sum('entries_count'),
-            $items->sum('exits_count'),
-        );
-
-        if ((float) $charge->settlement_amount > 0) {
-            $description .= ' · inclui acerto final';
-        }
-
-        return $description;
     }
 }

@@ -20,7 +20,9 @@ use App\Models\Enrollment;
 use App\Models\Partner;
 use App\Models\SchoolClass;
 use App\Services\Asaas\AsaasClient;
+use App\Services\Billing\BillingCalculator;
 use App\Services\Billing\Money;
+use App\Services\Charges\AsaasDescription;
 use App\Services\Charges\AsaasCustomerResolver;
 use App\Services\Charges\ChargeNotifier;
 use App\Services\Charges\MonthlyChargeGenerator;
@@ -337,7 +339,7 @@ class ChargeController extends Controller
                 $customerId,
                 $chargedValue,
                 $dueDate,
-                "Certificação — {$course->name}",
+                $description = AsaasDescription::single($course->id, $enrollment->school_class_id, 1, BillingCalculator::amountPerStudent(Money::toCents($course->total_value), $course->certification_percentage), Money::toCents((string) $chargedValue)),
                 "enrollment:{$enrollment->id}",
             );
         } catch (AsaasApiException $exception) {
@@ -358,6 +360,7 @@ class ChargeController extends Controller
             'due_date' => $dueDate,
             'asaas_charge_id' => $payment['id'],
             'boleto_url' => $payment['invoiceUrl'] ?? $payment['bankSlipUrl'] ?? null,
+            'asaas_description' => $description,
             'asaas_status' => ChargeAsaasStatus::Pending,
             'created_by' => $request->user()->id,
         ]);
@@ -494,7 +497,7 @@ class ChargeController extends Controller
                 $customerId,
                 $chargedValue,
                 $dueDate,
-                "Certificação — {$course->name} ({$enrollments->count()} alunos)",
+                $description = AsaasDescription::single($course->id, $schoolClass->id, $enrollments->count(), BillingCalculator::amountPerStudent(Money::toCents($course->total_value), $course->certification_percentage), Money::toCents((string) $chargedValue)),
                 'school-class:'.$schoolClass->id.':group:'.$enrollments->pluck('id')->sort()->implode('-'),
             );
         } catch (AsaasApiException $exception) {
@@ -503,7 +506,7 @@ class ChargeController extends Controller
             return back();
         }
 
-        $charge = DB::transaction(function () use ($partner, $course, $schoolClass, $baseValue, $percentage, $chargedValue, $dueDate, $payment, $request, $enrollments): Charge {
+        $charge = DB::transaction(function () use ($partner, $course, $schoolClass, $baseValue, $percentage, $chargedValue, $dueDate, $payment, $request, $enrollments, $description): Charge {
             $charge = Charge::create([
                 'partner_id' => $partner->id,
                 'course_id' => $course->id,
@@ -515,6 +518,7 @@ class ChargeController extends Controller
                 'due_date' => $dueDate,
                 'asaas_charge_id' => $payment['id'],
                 'boleto_url' => $payment['invoiceUrl'] ?? $payment['bankSlipUrl'] ?? null,
+                'asaas_description' => $description,
                 'asaas_status' => ChargeAsaasStatus::Pending,
                 'created_by' => $request->user()->id,
             ]);

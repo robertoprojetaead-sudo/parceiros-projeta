@@ -121,6 +121,11 @@ test('financeiro can generate a single charge from an enrollment', function () {
     expect($partner->fresh()->asaas_customer_id)->toBe('cus_123');
     // customer create + notifications list + notification disable + payment create
     Http::assertSentCount(4);
+
+    // Fase 2: descrição só com números, sem o nome do curso.
+    $expected = "Curso {$course->id} | Turma {$schoolClass->id} | Alunos 1 | Valor/aluno 100,00 | Total 100,00";
+    Http::assertSent(fn ($request) => str_contains($request->url(), '/payments') && $request['description'] === $expected);
+    expect(Charge::query()->where('enrollment_id', $enrollment->id)->value('asaas_description'))->toBe($expected);
 });
 
 test('generating a single charge notifies the partner by e-mail', function () {
