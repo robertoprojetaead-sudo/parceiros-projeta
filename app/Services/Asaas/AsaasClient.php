@@ -252,11 +252,37 @@ class AsaasClient
                 'response' => $response->json() ?? $response->body(),
             ]);
 
-            $description = $response->json('errors.0.description');
-
-            throw new AsaasApiException($description ? "{$friendlyMessage} {$description}" : $friendlyMessage);
+            throw new AsaasApiException(self::errorMessage($response, $friendlyMessage));
         }
 
         return $response;
+    }
+
+    /**
+     * Mensagem exibida ao usuário para uma resposta de erro do Asaas:
+     *
+     * - 401: a chave de API foi recusada (chave errada, vazia, ou de outro
+     *   ambiente — chave de produção no sandbox e vice-versa);
+     * - 400: erro de validação — mostra o(s) motivo(s) que o Asaas devolveu
+     *   em `errors[].description` (ex.: CPF/CNPJ inválido);
+     * - demais: a mensagem genérica da operação, com o status HTTP.
+     */
+    public static function errorMessage(Response $response, string $friendlyMessage): string
+    {
+        if ($response->status() === 401) {
+            return 'Chave de API do Asaas inválida. Confira ASAAS_API_KEY e se ela é do mesmo ambiente de ASAAS_BASE_URL (sandbox ou produção).';
+        }
+
+        if ($response->status() === 400) {
+            $errors = $response->json('errors');
+            $descriptions = is_array($errors) ? array_column($errors, 'description') : [];
+            $reasons = implode(' ', array_filter($descriptions, fn ($description) => is_string($description) && $description !== ''));
+
+            return $reasons !== ''
+                ? "{$friendlyMessage} Motivo informado pelo Asaas: {$reasons}"
+                : "{$friendlyMessage} O Asaas recusou os dados enviados, sem informar o motivo.";
+        }
+
+        return "{$friendlyMessage} (HTTP {$response->status()})";
     }
 }
