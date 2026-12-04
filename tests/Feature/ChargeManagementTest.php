@@ -636,6 +636,43 @@ test('financeiro can close a competência from a school class and generate the i
     Mail::assertSent(ChargeGeneratedMail::class, fn (ChargeGeneratedMail $mail) => $mail->charge->partner_id === $partner->id);
 });
 
+test('an invalid competência returns a validation error instead of a server error', function (string $referenceMonth) {
+    fakeAsaas();
+
+    $user = userWithRole('Financeiro');
+    $billingModality = BillingModality::factory()->monthly()->create();
+    $course = Course::factory()->create(['billing_modality_id' => $billingModality->id]);
+    $schoolClass = SchoolClass::factory()->withDuration(10)->create(['course_id' => $course->id, 'start_date' => '2026-07-01']);
+    Enrollment::factory()->create(['school_class_id' => $schoolClass->id, 'enrollment_date' => '2026-07-01']);
+
+    $this->actingAs($user)
+        ->from(route('classes.show', $schoolClass))
+        ->post(route('charges.generate-from-class', $schoolClass), ['reference_month' => $referenceMonth])
+        ->assertRedirect(route('classes.show', $schoolClass))
+        ->assertSessionHasErrors('reference_month');
+
+    expect(Charge::count())->toBe(0);
+})->with(['Fechar', '13/2026', '2026-13', 'dezembro']);
+
+test('a competência typed as mês/ano is accepted where the month picker falls back to text', function () {
+    fakeAsaas();
+    Mail::fake();
+
+    $user = userWithRole('Financeiro');
+    $billingModality = BillingModality::factory()->monthly()->create();
+    $partner = Partner::factory()->create();
+    $course = Course::factory()->create(['partner_id' => $partner->id, 'billing_modality_id' => $billingModality->id]);
+    $schoolClass = SchoolClass::factory()->withDuration(10)->create(['course_id' => $course->id, 'start_date' => '2026-07-01']);
+    Enrollment::factory()->create(['school_class_id' => $schoolClass->id, 'enrollment_date' => '2026-07-01']);
+
+    $this->actingAs($user)
+        ->post(route('charges.generate-from-class', $schoolClass), ['reference_month' => '7/2026'])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect();
+
+    expect(Charge::query()->where('partner_id', $partner->id)->sole()->reference_month->toDateString())->toBe('2026-07-01');
+});
+
 test('closing a competência without duration_months configured is blocked', function () {
     fakeAsaas();
 
