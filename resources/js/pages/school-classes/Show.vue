@@ -1202,6 +1202,9 @@ function submitBulkStatus() {
                                         name="reference_month"
                                         type="month"
                                         required
+                                        placeholder="MM/AAAA"
+                                        pattern="(0?[1-9]|1[0-2])/\d{4}|\d{4}-\d{2}"
+                                        title="Mês e ano, por exemplo 12/2026"
                                     />
                                     <InputError
                                         :message="errors.reference_month"
