@@ -8,6 +8,13 @@ Sistema de parceiros da certificadora: instituições parceiras cadastram cursos
 - Trabalhar sempre em branch. Nunca tocar produção a partir de um agente.
 - Antes de rodar migrations em produção: **fazer backup do banco**.
 
+## Ambiente e produção
+
+- **Produção**: https://parceiros.projetaead.com.br, num servidor novo gerenciado pelo Laravel Forge (Ubuntu 24.04, PHP 8.4, PostgreSQL 16, Nginx e Redis). O servidor antigo e o caminho `/home/forge/parceiros.projetaead.com.br/current` não valem mais como referência.
+- **Asaas em sandbox**: `ASAAS_BASE_URL` aponta para o sandbox (`https://api-sandbox.asaas.com/v3`), então nenhum boleto é real até a troca para produção. Mexer só em nomes de variáveis (`ASAAS_API_KEY`, `ASAAS_BASE_URL`, `ASAAS_WEBHOOK_TOKEN`), nunca em valores.
+- **Deploy manual no Forge**, feito pelo Beto. Agentes não fazem deploy nem rodam comandos em produção. A sequência de comandos de deploy não está versionada no repositório.
+- **Banco vazio**: o servidor novo começou sem dados históricos, então o `billing:backfill-phase1` não é necessário lá. O primeiro admin vem de `php artisan db:seed --class=CatalogSeeder --force` e `php artisan db:seed --class=AdminUserSeeder --force` (lê `ADMIN_NAME`, `ADMIN_EMAIL` e `ADMIN_PASSWORD`; já chama o `RolePermissionSeeder`). Nunca rodar `db:seed` puro em produção: o `DatabaseSeeder` é de desenvolvimento e cria `test@example.com`.
+
 ## Base financeira (Fase 1)
 
 Toda a aritmética de dinheiro usa inteiros (`App\Services\Billing\Money`): centavos, e "frações" de 1/10.000 de real (1 centavo = 100 frações) para o valor por aluno. Rateios usam o método do maior resto (`Money::allocate`), então a soma das partes sempre bate com o total.
@@ -29,7 +36,7 @@ Toda a aritmética de dinheiro usa inteiros (`App\Services\Billing\Money`): cent
 ### Comandos
 
 - `php artisan charges:close-monthly-competencies` — fecha a competência de todas as instituições (agendado).
-- `php artisan billing:backfill-phase1` — prévia da carga inicial; `--force` grava. Rodar **uma vez, depois das migrations**: cria o histórico inicial das matrículas, preenche o valor por aluno nas cobranças antigas e lista as cobranças mensais por turma que precisam de conferência manual (sem isso o acerto final dessas turmas cobraria de novo os meses antigos).
+- `php artisan billing:backfill-phase1` — prévia da carga inicial; `--force` grava. Rodar **uma vez, depois das migrations**, só em banco com dados anteriores à Fase 1 (desnecessário no servidor novo, que começou vazio): cria o histórico inicial das matrículas, preenche o valor por aluno nas cobranças antigas e lista as cobranças mensais por turma que precisam de conferência manual (sem isso o acerto final dessas turmas cobraria de novo os meses antigos).
 
 ### Testes
 
@@ -42,5 +49,5 @@ Toda a aritmética de dinheiro usa inteiros (`App\Services\Billing\Money`): cent
 - **PDF por cobrança** (`App\Services\Reports\ChargeReportBuilder` + `ChargeReportPdf`, view `reports/charge`): por curso, turma e aluno — status no fechamento, entrou/saiu, valor por aluno, valor da cobrança, acerto, cobrado até aqui, pago e saldo (valor por aluno − pago). Só nome do aluno, sem CPF; resumo "Por aluno" lista todos os cursos de cada aluno. Download em `charges.report`.
 - **E-mail único por instituição e competência**: `ChargeGeneratedMail` leva o boleto, o resumo por turma no corpo e o PDF anexado — é o relatório mensal. Boleto retido não envia nada até ser confirmado; instituição sem nada a cobrar não recebe e-mail. `charges.report_sent_at` marca o envio; se falhar, o fechamento avisa o Financeiro no e-mail interno.
 - **Página Relatórios** (`ReportController`, `reports/Index.vue`, permissão `charges.view`): filtros por instituição, curso, competência (de/até) e situação (em aberto, paga, retido); abas Por turma e Por aluno; totais; exportação CSV (`;`, vírgula decimal, BOM UTF-8 para o Excel) e PDF (`reports.export`). Cobranças únicas entram pela competência do mês em que foram geradas. Teto de 3.000 cobranças por consulta.
-- Migrations da Fase 2: `2026_12_05_000001_create_charge_item_movements_table` e `2026_12_05_000002_add_report_fields_to_charges_and_charge_items` (aditivas). Em produção: **backup do banco** antes, e rodar depois das migrations e do backfill da Fase 1.
+- Migrations da Fase 2: `2026_12_05_000001_create_charge_item_movements_table` e `2026_12_05_000002_add_report_fields_to_charges_and_charge_items` (aditivas). Em produção: **backup do banco** antes de qualquer migration (o backfill da Fase 1 só se aplica a banco com dados antigos).
 - Testes: `tests/Feature/ChargeReportTest.php` e `tests/Feature/ReportPageTest.php`; retenção e recálculo em `MonthlyBillingTest.php`. Os helpers de cobrança mensal (`enroll`, `closeCompetence`, `consolidatedCharge`…) ficam em `tests/Pest.php`.
