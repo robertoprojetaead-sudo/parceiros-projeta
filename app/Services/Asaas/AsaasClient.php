@@ -10,6 +10,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Psr\Http\Message\RequestInterface;
 
 /**
  * Wrapper fino sobre a API REST do Asaas (customers/payments). Nenhuma regra
@@ -23,11 +24,55 @@ use Illuminate\Support\Facades\Log;
  */
 class AsaasClient
 {
+    /**
+     * Nome do header de autenticação exigido pelo Asaas (exatamente assim,
+     * em minúsculas e com sublinhado). Um nome diferente faz o Asaas
+     * responder 401 com corpo vazio.
+     */
+    public const AUTH_HEADER = 'access_token';
+
     protected function client(): PendingRequest
     {
-        return Http::baseUrl(config('services.asaas.base_url'))
-            ->withHeaders(['access_token' => config('services.asaas.api_key')])
+        return Http::baseUrl((string) config('services.asaas.base_url'))
+            ->withHeaders([self::AUTH_HEADER => (string) config('services.asaas.api_key')])
+            ->withUserAgent(self::userAgent())
             ->acceptJson();
+    }
+
+    /**
+     * User-Agent enviado em toda chamada. O Asaas recomenda identificar a
+     * aplicação (`nome/versão`) em vez do padrão do Guzzle. Se
+     * ASAAS_USER_AGENT estiver vazia no .env, usa `CertFlow/1.0`.
+     */
+    public static function userAgent(): string
+    {
+        $userAgent = trim((string) config('services.asaas.user_agent'));
+
+        return $userAgent !== '' ? $userAgent : 'CertFlow/1.0';
+    }
+
+    /**
+     * Chamada de diagnóstico usada pelo `asaas:check`: usa exatamente a
+     * mesma configuração das chamadas reais (URL base, header de
+     * autenticação, User-Agent), mas não lança nem loga erro HTTP — devolve
+     * a resposta como veio. `$onRequest` recebe os headers efetivamente
+     * enviados (nome => valores), antes da resposta; quem chama decide o
+     * que mostrar e nunca deve exibir o valor de `access_token`.
+     *
+     * @param  callable(array<string, array<string>>): void  $onRequest
+     *
+     * @throws ConnectionException
+     */
+    public function probe(string $endpoint, callable $onRequest): Response
+    {
+        return $this->client()
+            ->timeout(15)
+            ->withRequestMiddleware(function (RequestInterface $request) use ($onRequest): RequestInterface {
+                $onRequest($request->getHeaders());
+
+                return $request;
+            })
+            ->get($endpoint);
     }
 
     public function createCustomer(Partner $partner): string
@@ -259,10 +304,13 @@ class AsaasClient
     }
 
     /**
-     * Mensagem exibida ao usuário para uma resposta de erro do Asaas:
+     * Mensagem exibida ao usuário (toast) para uma resposta de erro do Asaas.
+     * Começa sempre pela operação que falhou e diz o que fazer:
      *
-     * - 401: a chave de API foi recusada (chave errada, vazia, ou de outro
-     *   ambiente — chave de produção no sandbox e vice-versa);
+     * - 401: o Asaas recusou a chave de API (errada, vazia, revogada ou de
+     *   outro ambiente — chave de produção no sandbox e vice-versa). O Asaas
+     *   costuma responder 401 com corpo vazio, então a mensagem não depende
+     *   do corpo;
      * - 400: erro de validação — mostra o(s) motivo(s) que o Asaas devolveu
      *   em `errors[].description` (ex.: CPF/CNPJ inválido);
      * - demais: a mensagem genérica da operação, com o status HTTP.
@@ -270,7 +318,7 @@ class AsaasClient
     public static function errorMessage(Response $response, string $friendlyMessage): string
     {
         if ($response->status() === 401) {
-            return 'Chave de API do Asaas inválida. Confira ASAAS_API_KEY e se ela é do mesmo ambiente de ASAAS_BASE_URL (sandbox ou produção).';
+            return "{$friendlyMessage} O Asaas recusou a chave de API (HTTP 401). Confira se ASAAS_API_KEY está correta e é do mesmo ambiente de ASAAS_BASE_URL (sandbox ou produção); no servidor, rode php artisan asaas:check.";
         }
 
         if ($response->status() === 400) {
@@ -279,8 +327,8 @@ class AsaasClient
             $reasons = implode(' ', array_filter($descriptions, fn ($description) => is_string($description) && $description !== ''));
 
             return $reasons !== ''
-                ? "{$friendlyMessage} Motivo informado pelo Asaas: {$reasons}"
-                : "{$friendlyMessage} O Asaas recusou os dados enviados, sem informar o motivo.";
+                ? "{$friendlyMessage} O Asaas recusou os dados enviados (HTTP 400): {$reasons}"
+                : "{$friendlyMessage} O Asaas recusou os dados enviados (HTTP 400), sem informar o motivo.";
         }
 
         return "{$friendlyMessage} (HTTP {$response->status()})";

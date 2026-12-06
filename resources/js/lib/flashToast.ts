@@ -10,7 +10,15 @@ export function initializeFlashToast(): void {
         const toastData = flash?.toast as FlashToast | undefined;
 
         if (toastData) {
-            toast[toastData.type](toastData.message);
+            // Erros (ex.: 401/400 do Asaas) trazem a causa e o que fazer:
+            // ficam mais tempo na tela e com botão de fechar para dar tempo
+            // de ler.
+            toast[toastData.type](
+                toastData.message,
+                toastData.type === 'error'
+                    ? { duration: 15000, closeButton: true }
+                    : undefined,
+            );
         }
 
         const readyToComplete = flash?.classReadyToComplete as
