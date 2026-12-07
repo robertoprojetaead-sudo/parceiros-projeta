@@ -411,8 +411,8 @@ class ChargeController extends Controller
             ]);
 
             return back();
-        } catch (MonthlyChargeAlreadyClosedException) {
-            Inertia::flash('toast', ['type' => 'error', 'message' => 'Esta competência já foi fechada para a instituição desta turma.']);
+        } catch (MonthlyChargeAlreadyClosedException $exception) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => $this->alreadyClosedMessage($exception->existingCharge, $schoolClass, $referenceMonth)]);
 
             return back();
         } catch (MissingSchoolClassDurationException) {
@@ -437,6 +437,40 @@ class ChargeController extends Controller
             : ['type' => 'success', 'message' => 'Boleto único da instituição gerado no Asaas.']);
 
         return back();
+    }
+
+    /**
+     * Mensagem de competência já fechada, com o boleto que já existe: o
+     * fechamento é por instituição, então o boleto pode ter sido gerado a
+     * partir de outra turma ou pelo fechamento automático.
+     */
+    private function alreadyClosedMessage(?Charge $existingCharge, SchoolClass $schoolClass, Carbon $referenceMonth): string
+    {
+        $competence = $referenceMonth->format('m/Y');
+
+        if (! $existingCharge) {
+            return "A competência {$competence} já foi fechada para a instituição desta turma.";
+        }
+
+        $status = $existingCharge->isAwaitingRelease()
+            ? 'retido, aguardando confirmação do Financeiro'
+            : mb_strtolower($existingCharge->asaas_status->label());
+
+        $details = [Money::format(Money::toCents((string) $existingCharge->charged_value)), $status];
+
+        if ($existingCharge->due_date) {
+            $details[] = 'vence '.$existingCharge->due_date->format('d/m/Y');
+        }
+
+        $classItem = $existingCharge->items()->where('school_class_id', $schoolClass->id)->first();
+
+        $classPart = $classItem
+            ? 'Esta turma entrou nele com '.Money::format(Money::toCents((string) $classItem->amount)).'.'
+            : 'Esta turma não entrou nele.';
+
+        return "A competência {$competence} já foi fechada para a instituição desta turma: boleto nº {$existingCharge->id} ("
+            .implode(', ', $details).'), que vale para todas as turmas mensais da instituição. '
+            .$classPart.' Veja em Cobranças.';
     }
 
     /**

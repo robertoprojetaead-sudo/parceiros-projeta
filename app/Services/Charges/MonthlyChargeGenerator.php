@@ -100,8 +100,8 @@ class MonthlyChargeGenerator
     {
         $referenceMonth = Carbon::parse($referenceMonth)->startOfMonth();
 
-        if ($this->consolidatedChargeFor($partner, $referenceMonth)) {
-            throw new MonthlyChargeAlreadyClosedException;
+        if ($existingCharge = $this->consolidatedChargeFor($partner, $referenceMonth)) {
+            throw new MonthlyChargeAlreadyClosedException($existingCharge);
         }
 
         $schoolClasses = $this->billableSchoolClasses($partner, $includeClass);
@@ -476,7 +476,7 @@ class MonthlyChargeGenerator
             // Índice único charges_partner_monthly_unique: outra execução
             // fechou a mesma competência ao mesmo tempo.
             if (str_contains($exception->getMessage(), 'charges_partner_monthly_unique')) {
-                throw new MonthlyChargeAlreadyClosedException;
+                throw new MonthlyChargeAlreadyClosedException($this->consolidatedChargeFor($partner, $referenceMonth));
             }
 
             throw $exception;
