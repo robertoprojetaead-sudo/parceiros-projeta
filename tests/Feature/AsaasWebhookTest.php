@@ -122,6 +122,9 @@ test('a rejected webhook logs the token lengths without the token values', funct
             'received_token_length' => 5,
             'configured_token_length' => 18,
             'configured_token_empty' => false,
+            'header_names' => $context['header_names'],
+            'ip' => '127.0.0.1',
+            'user_agent' => 'Symfony',
         ] && ! str_contains(json_encode($context), 'test-webhook-token')
             && ! str_contains(json_encode($context), 'wrong');
     });
@@ -137,4 +140,35 @@ test('a rejected webhook without the header logs that it was missing', function 
         && $context['header_empty'] === true
         && $context['received_token_length'] === 0
         && $context['configured_token_length'] === 18);
+});
+
+test('a rejected webhook logs the request header names, origin ip and user agent, but no header values', function () {
+    Log::spy();
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.7'])
+        ->postJson(route('webhooks.asaas'), ['event' => 'PAYMENT_RECEIVED'], [
+            'User-Agent' => 'Asaas-Webhook/1.0',
+            'Authorization' => 'Bearer secret-bearer-value',
+            'Cookie' => 'session=secret-cookie-value',
+            'X-Signature' => 'secret-signature-value',
+            'X-Forwarded-For' => '198.51.100.20',
+        ])
+        ->assertUnauthorized();
+
+    Log::shouldHaveReceived('warning')->once()->withArgs(function (string $message, array $context): bool {
+        $encoded = json_encode($context);
+
+        return $context['header_present'] === false
+            && $context['ip'] === '203.0.113.7'
+            && $context['user_agent'] === 'Asaas-Webhook/1.0'
+            && array_is_list($context['header_names'])
+            && empty(array_diff(
+                ['user-agent', 'authorization', 'cookie', 'x-signature', 'x-forwarded-for', 'content-type'],
+                $context['header_names'],
+            ))
+            && ! str_contains($encoded, 'secret-bearer-value')
+            && ! str_contains($encoded, 'secret-cookie-value')
+            && ! str_contains($encoded, 'secret-signature-value')
+            && ! str_contains($encoded, '198.51.100.20');
+    });
 });
