@@ -22,8 +22,17 @@ class AsaasWebhookController extends Controller
 {
     public function handle(Request $request): JsonResponse
     {
-        if (! $this->hasValidToken($request)) {
-            Log::warning('Webhook do Asaas rejeitado: token de autenticação inválido.');
+        $expected = $this->configuredToken();
+        $provided = $this->providedToken($request);
+
+        if ($expected === '' || ! hash_equals($expected, $provided)) {
+            Log::warning('Webhook do Asaas rejeitado: token de autenticação inválido.', [
+                'header_present' => $request->headers->has('asaas-access-token'),
+                'header_empty' => $provided === '',
+                'received_token_length' => strlen($provided),
+                'configured_token_length' => strlen($expected),
+                'configured_token_empty' => $expected === '',
+            ]);
 
             return response()->json(['message' => 'Invalid token.'], 401);
         }
@@ -52,11 +61,34 @@ class AsaasWebhookController extends Controller
         return response()->json(['message' => 'OK']);
     }
 
-    private function hasValidToken(Request $request): bool
+    /**
+     * Token configurado em ASAAS_WEBHOOK_TOKEN (sempre via config(), para
+     * funcionar com config:cache). Remove espaços, quebras de linha (inclusive
+     * \r de .env salvo no Windows) e um par de aspas em volta, que aparecem
+     * quando o valor é colado no editor de ambiente do Forge.
+     */
+    private function configuredToken(): string
     {
-        $expected = (string) config('services.asaas.webhook_token');
-        $provided = (string) $request->header('asaas-access-token');
+        return $this->normalizeToken((string) config('services.asaas.webhook_token'));
+    }
 
-        return $expected !== '' && hash_equals($expected, $provided);
+    /**
+     * Token recebido no header `asaas-access-token` (o nome do header não
+     * diferencia maiúsculas de minúsculas).
+     */
+    private function providedToken(Request $request): string
+    {
+        return $this->normalizeToken((string) $request->header('asaas-access-token', ''));
+    }
+
+    private function normalizeToken(string $token): string
+    {
+        $token = trim($token);
+
+        if (strlen($token) >= 2 && in_array($token[0], ['"', "'"], true) && $token[-1] === $token[0]) {
+            $token = trim(substr($token, 1, -1));
+        }
+
+        return $token;
     }
 }
