@@ -32,6 +32,9 @@ class AsaasWebhookController extends Controller
                 'received_token_length' => strlen($provided),
                 'configured_token_length' => strlen($expected),
                 'configured_token_empty' => $expected === '',
+                'header_names' => array_keys($request->headers->all()),
+                'ip' => $request->ip(),
+                'user_agent' => $request->userAgent(),
             ]);
 
             return response()->json(['message' => 'Invalid token.'], 401);
