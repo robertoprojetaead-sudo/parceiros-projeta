@@ -234,7 +234,7 @@ class MonthlyChargeGenerator
     /**
      * Linha da turma na competência, um motivo (string) se a turma ficou de
      * fora com algo a corrigir, ou null se simplesmente não há o que cobrar
-     * (turma ainda não começou ou acerto já cobrado).
+     * (turma ainda não começou, ou acerto já cobrado e ninguém com saldo).
      *
      * @param  list<string>  $warnings  avisos da turma (ela entra no boleto mesmo assim)
      * @return array<string, mixed>|string|null
@@ -275,9 +275,10 @@ class MonthlyChargeGenerator
             $isFinal = $monthIndex >= $duration;
         }
 
-        if ($monthIndex > $duration && $this->hasSettlement($schoolClass)) {
-            return null;
-        }
+        // Acerto final já cobrado: a turma só volta ao boleto se algum aluno
+        // ativo ainda deve parte do valor por aluno (ex.: incluído depois do
+        // acerto, com data num mês já fechado) — acerto complementar.
+        $isComplement = $monthIndex > $duration && $this->hasSettlement($schoolClass);
 
         $monthEnd = $referenceMonth->copy()->endOfMonth();
         $previousMonthEnd = $referenceMonth->copy()->subMonthNoOverflow()->endOfMonth();
@@ -293,6 +294,21 @@ class MonthlyChargeGenerator
                 ->pluck('id')->all()
             : [];
 
+        $course = $schoolClass->course;
+        $courseValueCents = Money::toCents($course->total_value);
+        $perStudentCents = BillingCalculator::amountPerStudent($courseValueCents, $course->certification_percentage);
+
+        if ($isComplement) {
+            $activeIds = $this->stillOwing($activeIds, $perStudentCents);
+
+            if ($activeIds === []) {
+                return null;
+            }
+
+            // Só os alunos com saldo entram, todos como entrada nesta linha.
+            $previousActiveIds = [];
+        }
+
         if ($activeIds === []) {
             return MonthlyClosingResult::NO_BILLABLE_ENROLLMENTS;
         }
@@ -307,10 +323,6 @@ class MonthlyChargeGenerator
         foreach (array_diff($previousActiveIds, $activeIds) as $enrollmentId) {
             $movements[] = ['enrollment_id' => $enrollmentId, 'movement' => ChargeItemMovementType::Exit, 'status_at_close' => EnrollmentStatusTimeline::statusOn($enrollmentsById[$enrollmentId], $monthEnd)];
         }
-
-        $course = $schoolClass->course;
-        $courseValueCents = Money::toCents($course->total_value);
-        $perStudentCents = BillingCalculator::amountPerStudent($courseValueCents, $course->certification_percentage);
 
         $installmentCents = $monthIndex <= $duration
             ? BillingCalculator::monthlyInstallment($perStudentCents, $duration, count($activeIds))
@@ -360,6 +372,24 @@ class MonthlyChargeGenerator
             ->where('is_final', true)
             ->whereHas('charge', fn ($query) => $query->where('asaas_status', '!=', ChargeAsaasStatus::Cancelled))
             ->exists();
+    }
+
+    /**
+     * Alunos que ainda devem ao menos 1 centavo do valor por aluno, contando
+     * tudo o que já foi cobrado deles. Resíduos de arredondamento (menos de
+     * 1 centavo) não geram acerto complementar.
+     *
+     * @param  list<int>  $enrollmentIds
+     * @return list<int>
+     */
+    private function stillOwing(array $enrollmentIds, int $perStudentCents): array
+    {
+        $full = $perStudentCents * Money::FRACTIONS_PER_CENT;
+
+        return array_keys(array_filter(
+            $this->billedFractions($enrollmentIds),
+            fn (int $billed): bool => $full - $billed >= Money::FRACTIONS_PER_CENT,
+        ));
     }
 
     /**

@@ -102,6 +102,74 @@ test('spec scenario: 10 students, 2 leave in February, 3 join in March, 12 month
         ->post(route('certificates.store-bulk'), ['enrollment_ids' => $graduates->pluck('id')->all()])
         ->assertRedirect();
     expect(Certificate::count())->toBe(11);
+
+    // ...e, depois do acerto, resíduos de arredondamento (menos de 1 centavo
+    // por aluno) não geram acerto complementar.
+    closeCompetence('2028-01');
+    expect(consolidatedCharge($partner, '2028-01'))->toBeNull();
+});
+
+test('a student included after the final settlement pays what is missing in the next institution boleto', function () {
+    userWithRole('Financeiro');
+    $partner = Partner::factory()->create();
+    // Valor por aluno R$ 300,00, R$ 100,00 por mês.
+    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(3)->create([
+        'course_id' => monthlyCourse($partner, 3000, 10)->id,
+        'start_date' => '2027-01-01',
+    ]);
+    $original = enroll($schoolClass, '2027-01-04');
+
+    closeCompetence('2027-01');
+    closeCompetence('2027-02');
+    closeCompetence('2027-03');
+    expect(paidByEnrollment($original))->toBe(300_0000);
+
+    // Incluído depois do acerto, com data num mês já fechado.
+    $late = enroll($schoolClass, '2027-03-20');
+    // Outro, incluído e evadido antes do fechamento: não deve nada.
+    $gone = enroll($schoolClass, '2027-03-20');
+    changeStatus($gone, EnrollmentStatus::DroppedOut, '2027-04-05');
+
+    closeCompetence('2027-04');
+    $april = consolidatedCharge($partner, '2027-04');
+
+    expect($april)->not->toBeNull()
+        ->and($april->charged_value)->toBe('300.00')
+        ->and(paidByEnrollment($late))->toBe(300_0000)
+        ->and(paidByEnrollment($original))->toBe(300_0000)
+        ->and(paidByEnrollment($gone))->toBe(0);
+
+    $item = $april->items->sole();
+    expect($item->is_final)->toBeTrue()
+        ->and($item->month_index)->toBe(4)
+        ->and($item->active_count)->toBe(1)
+        ->and($item->entries_count)->toBe(1)
+        ->and($item->exits_count)->toBe(0)
+        ->and($item->installment_amount)->toBe('0.00')
+        ->and($item->settlement_amount)->toBe('300.00');
+
+    // Quitado o que faltava, a turma não volta mais ao boleto.
+    closeCompetence('2027-05');
+    expect(consolidatedCharge($partner, '2027-05'))->toBeNull();
+});
+
+test('a student who joined a closed month during the course pays the missing month at the final settlement', function () {
+    userWithRole('Financeiro');
+    $partner = Partner::factory()->create();
+    $schoolClass = SchoolClass::factory()->inProgress()->withDuration(3)->create([
+        'course_id' => monthlyCourse($partner, 3000, 10)->id,
+        'start_date' => '2027-01-01',
+    ]);
+    enroll($schoolClass, '2027-01-04');
+
+    closeCompetence('2027-01');
+    $late = enroll($schoolClass, '2027-01-15');
+
+    closeCompetence('2027-02');
+    expect(paidByEnrollment($late))->toBe(100_0000);
+
+    closeCompetence('2027-03');
+    expect(paidByEnrollment($late))->toBe(300_0000);
 });
 
 test('the certificate is blocked while the final settlement is unpaid', function () {
