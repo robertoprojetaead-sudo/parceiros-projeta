@@ -3,11 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Enums\CertificateStatus;
+use App\Enums\ChargeAsaasStatus;
 use App\Enums\ChargeType;
 use App\Enums\SchoolClassStatus;
 use App\Http\Requests\StoreSchoolClassRequest;
 use App\Http\Requests\UpdateSchoolClassRequest;
-use App\Models\ChargeItem;
+use App\Models\Charge;
 use App\Models\Course;
 use App\Models\Enrollment;
 use App\Models\SchoolClass;
@@ -80,12 +81,21 @@ class SchoolClassController extends Controller
         return Inertia::render('school-classes/Show', [
             'schoolClass' => $schoolClass,
             'readyToComplete' => $schoolClass->isReadyToComplete(),
-            // Linhas da turma nos boletos mensais consolidados da instituição.
-            'monthlyItems' => ChargeItem::query()
-                ->with('charge:id,reference_month,asaas_status,charged_value,due_date,boleto_url,held_at,released_at')
-                ->where('school_class_id', $schoolClass->id)
-                ->orderByDesc('id')
-                ->get(),
+            // Competências fechadas da INSTITUIÇÃO (o boleto mensal é único e
+            // vale para todas as turmas dela), com a linha desta turma quando
+            // ela entrou no boleto. Canceladas ficam de fora: não travam o
+            // fechamento.
+            'partnerMonthlyCharges' => $isMonthly
+                ? Charge::query()
+                    ->select(['id', 'partner_id', 'type', 'reference_month', 'asaas_status', 'charged_value', 'due_date', 'boleto_url', 'held_at', 'released_at', 'active_count'])
+                    ->with(['items' => fn ($query) => $query->where('school_class_id', $schoolClass->id)])
+                    ->where('partner_id', $schoolClass->course->partner_id)
+                    ->where('type', ChargeType::Monthly)
+                    ->whereNull('school_class_id')
+                    ->where('asaas_status', '!=', ChargeAsaasStatus::Cancelled)
+                    ->orderByDesc('reference_month')
+                    ->get()
+                : [],
             // Trava do certificado mensal: só quem tem o saldo zerado.
             'paidUpEnrollmentIds' => $isMonthly
                 ? $schoolClass->enrollments

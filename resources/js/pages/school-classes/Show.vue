@@ -87,7 +87,7 @@ const props = defineProps<{
     readyToComplete: boolean;
     studentOptions: Pick<Student, 'id' | 'full_name'>[];
     courses: CourseOption[];
-    monthlyItems: ChargeItem[];
+    partnerMonthlyCharges: Charge[];
     paidUpEnrollmentIds: number[];
 }>();
 
@@ -189,30 +189,44 @@ function latestSingleCharge(enrollment: Enrollment): Charge | undefined {
         .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
 }
 
+type MonthlyCompetence = {
+    charge: Charge;
+    /** Cobrança antiga, de antes do boleto único (só desta turma). */
+    isLegacy: boolean;
+    /** Linha desta turma no boleto da instituição (nula se ela não entrou). */
+    classItem: ChargeItem | null;
+};
+
 /**
- * Competências da turma: as cobranças antigas por turma e, a partir da Fase
- * 1, a linha da turma em cada boleto mensal único da instituição (o valor
- * mostrado é a parte desta turma no boleto).
+ * Competências fechadas: o boleto mensal é único por INSTITUIÇÃO e vale para
+ * todas as turmas mensais dela, então aparecem todos os boletos da
+ * instituição — com a parte desta turma quando ela entrou no boleto — além
+ * das cobranças antigas por turma (antes da Fase 1).
  */
-const monthlyCharges = computed<Charge[]>(() =>
+const monthlyCompetences = computed<MonthlyCompetence[]>(() =>
     [
-        ...(props.schoolClass.charges ?? []).filter(
-            (charge) => charge.type === 'monthly',
-        ),
-        ...props.monthlyItems
-            .filter((item) => item.charge)
-            .map(
-                (item) =>
-                    ({
-                        ...item.charge,
-                        charged_value: item.amount,
-                        type: 'monthly',
-                    }) as Charge,
-            ),
+        ...(props.schoolClass.charges ?? [])
+            .filter((charge) => charge.type === 'monthly')
+            .map((charge) => ({ charge, isLegacy: true, classItem: null })),
+        ...props.partnerMonthlyCharges.map((charge) => ({
+            charge,
+            isLegacy: false,
+            classItem: charge.items?.[0] ?? null,
+        })),
     ].sort((a, b) =>
-        (b.reference_month ?? '').localeCompare(a.reference_month ?? ''),
+        (b.charge.reference_month ?? '').localeCompare(
+            a.charge.reference_month ?? '',
+        ),
     ),
 );
+
+function isChargeHeld(charge: Charge): boolean {
+    return (
+        !!charge.held_at &&
+        !charge.released_at &&
+        charge.asaas_status !== 'cancelled'
+    );
+}
 
 function hasOpenSingleCharge(enrollment: Enrollment): boolean {
     const charge = latestSingleCharge(enrollment);
@@ -1228,16 +1242,26 @@ function submitBulkStatus() {
                         </DialogContent>
                     </Dialog>
                 </CardHeader>
-                <CardContent>
+                <CardContent class="flex flex-col gap-3">
+                    <p class="text-xs text-muted-foreground">
+                        O fechamento é por instituição: cada competência abaixo
+                        é o boleto único de
+                        {{ schoolClass.course?.partner?.name ?? 'instituição' }}
+                        e vale para todas as turmas mensais dela.
+                    </p>
                     <p
-                        v-if="monthlyCharges.length === 0"
+                        v-if="monthlyCompetences.length === 0"
                         class="text-sm text-muted-foreground"
                     >
-                        Nenhuma competência fechada ainda.
+                        Nenhuma competência fechada ainda para esta instituição.
                     </p>
                     <div v-else class="flex flex-col gap-3">
                         <div
-                            v-for="charge in monthlyCharges"
+                            v-for="{
+                                charge,
+                                isLegacy,
+                                classItem,
+                            } in monthlyCompetences"
                             :key="charge.id"
                             class="rounded-md border p-3"
                         >
@@ -1248,6 +1272,13 @@ function submitBulkStatus() {
                                     formatMonthYear(charge.reference_month)
                                 }}</span>
                                 <Badge
+                                    v-if="isChargeHeld(charge)"
+                                    variant="destructive"
+                                >
+                                    Retido
+                                </Badge>
+                                <Badge
+                                    v-else
                                     :variant="
                                         chargeStatusVariants[
                                             charge.asaas_status
@@ -1260,9 +1291,34 @@ function submitBulkStatus() {
                                 </Badge>
                             </div>
                             <p class="mt-1 text-sm text-muted-foreground">
+                                <template v-if="isLegacy">
+                                    Cobrança antiga desta turma ·
+                                </template>
+                                <template v-else>
+                                    Boleto da instituição nº {{ charge.id }} ·
+                                </template>
                                 {{ formatCurrency(charge.charged_value) }} ·
-                                Vence
-                                {{ formatDate(charge.due_date) }}
+                                <template v-if="isChargeHeld(charge)">
+                                    Aguardando confirmação
+                                </template>
+                                <template v-else>
+                                    Vence {{ formatDate(charge.due_date) }}
+                                </template>
+                            </p>
+                            <p v-if="!isLegacy" class="mt-1 text-sm">
+                                <template v-if="classItem">
+                                    Esta turma:
+                                    {{ formatCurrency(classItem.amount) }}
+                                    ({{ classItem.active_count }}
+                                    {{
+                                        classItem.active_count === 1
+                                            ? 'aluno ativo'
+                                            : 'alunos ativos'
+                                    }})
+                                </template>
+                                <span v-else class="text-muted-foreground">
+                                    Esta turma não entrou neste boleto.
+                                </span>
                             </p>
                             <div class="mt-2 flex flex-wrap items-center gap-2">
                                 <ActionTooltip
