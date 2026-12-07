@@ -386,10 +386,10 @@ class MonthlyChargeGenerator
     {
         $full = $perStudentCents * Money::FRACTIONS_PER_CENT;
 
-        return array_values(array_keys(array_filter(
+        return array_keys(array_filter(
             $this->billedFractions($enrollmentIds),
             fn (int $billed): bool => $full - $billed >= Money::FRACTIONS_PER_CENT,
-        )));
+        ));
     }
 
     /**
