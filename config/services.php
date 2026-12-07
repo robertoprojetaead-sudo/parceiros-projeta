@@ -41,7 +41,12 @@ return [
 
     'asaas' => [
         'api_key' => env('ASAAS_API_KEY'),
+        // Sem ASAAS_BASE_URL no .env, cai no sandbox. Em produção, definir
+        // explicitamente (https://api.asaas.com/v3) — o `asaas:check` mostra
+        // de onde veio o valor efetivo.
         'base_url' => env('ASAAS_BASE_URL', 'https://api-sandbox.asaas.com/v3'),
+        // Identificação da aplicação nas chamadas (recomendado pelo Asaas).
+        'user_agent' => env('ASAAS_USER_AGENT', 'CertFlow/1.0 (+'.env('APP_URL', 'http://localhost').')'),
         // Prazo padrão de vencimento do boleto — ainda não definido pelo negócio (dossiê §13).
         'default_due_days' => env('ASAAS_DEFAULT_DUE_DAYS', 7),
         // Token estático enviado pelo Asaas no header `asaas-access-token` de
